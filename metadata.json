@@ -1,0 +1,5 @@
+{
+  "name": "SDR++",
+  "description": "The bloat-free SDR software — interactive Software Defined Radio receiver, waterfall spectrum analyzer, analog radio demodulator, frequency manager, and Top Signals band ranker.",
+  "requestFramePermissions": ["microphone"]
+}
