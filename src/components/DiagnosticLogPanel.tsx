@@ -476,7 +476,7 @@ export const DiagnosticLogPanel: React.FC<DiagnosticLogPanelProps> = ({
         : `SNR≥${display.peakThresholdDb} (${(display.peakLabelMaxHold ?? true) ? 'макс-индикатор' : 'живые'})`
       : 'выкл';
     const headerLines = [
-      `=== SDR++ Лог-снимок (${stamp}) ===`,
+      `=== SDR++ Web v${__APP_VERSION__} Лог-снимок (${stamp}) ===`,
       `Источник: ${hwLabel} | SR: ${formatFreqCompact(sampleRate)} | DS: ${dsNames[source.rtlDirectSampling] ?? source.rtlDirectSampling}`,
       `Gain: ${source.rtlAgc ? 'AGC' : `${source.rtlGainDb.toFixed(1)} dB${autoGainLive ? ' (Авто)' : ''}`} | DC Block: ${source.dcBlocking ? 'on' : 'off'} | IQ Corr: ${source.iqImbalance ? 'on' : 'off'} | Bias-T: ${source.rtlBiasT ? 'on' : 'off'} | Offset: ${source.manualOffsetHz} Hz`,
       `Спектр: FFT ${display.fftSize} ${display.fftWindow} | Шкала Y: ${fftMin}..${fftMax} dB | Span: ${formatFreqCompact(viewBandwidth)} | Норм: ${display.normalizeSpectrum ? 'on' : 'off'} | Водопад: ${display.waterfallSpeed ?? 1}×`,

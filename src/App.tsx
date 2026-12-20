@@ -190,6 +190,9 @@ export default function App() {
   const [showAnalyzerBar, setShowAnalyzerBar] = useState<boolean>(() =>
     loadLSRaw('sdrpp_analyzer_bar', true)
   );
+  const [showRightPanel, setShowRightPanel] = useState<boolean>(() =>
+    loadLSRaw('sdrpp_right_panel', true)
+  );
   const [showTopExtras, setShowTopExtras] = useState<boolean>(() =>
     loadLSRaw('sdrpp_top_extras', true)
   );
@@ -545,6 +548,18 @@ export default function App() {
       const next = !prev;
       try {
         localStorage.setItem('sdrpp_analyzer_bar', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleShowRightPanel = useCallback(() => {
+    setShowRightPanel((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('sdrpp_right_panel', JSON.stringify(next));
       } catch {
         // ignore
       }
@@ -2528,9 +2543,9 @@ export default function App() {
         {/* Center Oscilloscope Analyzer Bar + Waterfall & Spectrum */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {showAnalyzerBar ? (
-            <div className="shrink-0 flex flex-wrap items-center justify-between gap-1.5 px-2 py-1 bg-[var(--sdr-window-bg)] border-b border-[var(--sdr-border)] text-[11px] select-none">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-1.5 px-2 py-1.5 bg-[var(--sdr-window-bg)] border-b border-[var(--sdr-border)] text-[11px] leading-none select-none">
               {/* Peak Hold Controls */}
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1 min-w-0">
                 <button
                   type="button"
                   onClick={() =>
@@ -2540,7 +2555,7 @@ export default function App() {
                     })
                   }
                   title="Обычный FFT Hold (максимумы постепенно затухают)"
-                  className={`px-2 py-0.5 rounded border transition-colors ${
+                  className={`h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border transition-colors ${
                     display.fftHold
                       ? 'bg-sky-600/30 border-sky-400 text-sky-200 font-semibold'
                       : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] border-[var(--sdr-border)]'
@@ -2558,13 +2573,13 @@ export default function App() {
                     })
                   }
                   title="Фиксировать максимумы без затухания — пики (например, от хлопка) остаются на графике, пока не нажмёте «Сброс»"
-                  className={`flex items-center gap-1 px-2 py-0.5 rounded border transition-colors ${
+                  className={`h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border transition-colors ${
                     display.fftHoldInfinite
                       ? 'bg-amber-500/25 border-amber-400 text-amber-200 font-semibold'
                       : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] border-[var(--sdr-border)]'
                   }`}
                 >
-                  <Lock className="w-3 h-3" />
+                  <Lock className="w-3 h-3 shrink-0" />
                   <span>Фикс. ∞</span>
                 </button>
 
@@ -2577,7 +2592,7 @@ export default function App() {
                       ? 'Сбор фона (2.5 с, ловит даже медленные импульсные помехи) — нажмите ещё раз, чтобы завершить досрочно'
                       : 'Запомнить фон и медленные/импульсные помехи текущего экрана (2.5 с без антенны) и сразу вычесть их на графике'
                   }
-                  className={`px-2 py-0.5 rounded border transition-colors disabled:opacity-45 ${
+                  className={`h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border transition-colors disabled:opacity-45 ${
                     capturingScreenBase
                       ? 'bg-amber-600/30 border-amber-400 text-amber-200 font-semibold'
                       : 'border-[var(--sdr-border)] bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)]'
@@ -2595,7 +2610,7 @@ export default function App() {
                       ? `Вычитать сохранённый слепок прямо на графике (${(baseline.f0 / 1e6).toFixed(2)}–${(baseline.f1 / 1e6).toFixed(2)} МГц, шум ${baseline.medianFloorDb.toFixed(1)} дБ)`
                       : 'Сначала снимите слепок без антенны в разделе Top Signals'
                   }
-                  className={`px-2 py-0.5 rounded border transition-colors ${
+                  className={`h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border transition-colors ${
                     !baseline
                       ? 'bg-[var(--sdr-button)] border-[var(--sdr-border)] opacity-45 cursor-not-allowed'
                       : graphSubtractBaseline
@@ -2620,7 +2635,7 @@ export default function App() {
                     })
                   }
                   title="Затемнить неточные зоны (центр DC и края фильтра) и оставить яркими честные рабочие участки полосы"
-                  className={`px-2 py-0.5 rounded border transition-colors ${
+                  className={`h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border transition-colors ${
                     showAccuracyZones
                       ? 'bg-slate-600/35 border-slate-400/70 text-slate-200 font-semibold'
                       : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] border-[var(--sdr-border)]'
@@ -2634,7 +2649,7 @@ export default function App() {
                   disabled={isBasebandAudio}
                   onClick={handleToggleRightWindow}
                   title={`Окно 3/4: обрезать всё лишнее и оставить только чистое правое окно (+${Math.round(Math.min(72_000, effectiveSampleRate * 0.07) / 1000)}..+${Math.round((effectiveSampleRate * 0.4) / 1000)} кГц от центра, без провала DC и завала краёв)`}
-                  className={`px-2 py-0.5 rounded border transition-colors disabled:opacity-45 ${
+                  className={`h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border transition-colors disabled:opacity-45 ${
                     rightWindowOnly && !isBasebandAudio
                       ? 'bg-sky-600/30 border-sky-400/80 text-sky-200 font-semibold'
                       : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] border-[var(--sdr-border)]'
@@ -2653,7 +2668,7 @@ export default function App() {
                     }))
                   }
                   title="Зелёная линия порога на графике: подписываются только пики выше этого уровня (хватайте линию мышкой прямо на графике)"
-                  className={`px-2 py-0.5 rounded border transition-colors ${
+                  className={`h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border font-mono tabular-nums transition-colors ${
                     display.showPeakLabels && (display.peakLevelLineEnabled ?? true)
                       ? 'bg-emerald-600/25 border-emerald-400 text-emerald-200 font-semibold'
                       : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] border-[var(--sdr-border)]'
@@ -2667,9 +2682,9 @@ export default function App() {
                     type="button"
                     onClick={() => setHoldResetSerial((s) => s + 1)}
                     title="Сбросить зафиксированные максимумы кривой и подписей пиков"
-                    className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-[var(--sdr-border)] bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] text-[var(--sdr-text)] transition-colors"
+                    className="h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border border-[var(--sdr-border)] bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] text-[var(--sdr-text)] transition-colors"
                   >
-                    <RotateCcw className="w-3 h-3" />
+                    <RotateCcw className="w-3 h-3 shrink-0" />
                     <span>Сброс</span>
                   </button>
                 )}
@@ -2693,21 +2708,21 @@ export default function App() {
                   };
                   return (
                     <div
-                      className="flex items-center gap-0.5 ml-1 pl-1.5 border-l border-[var(--sdr-border)]/70"
+                      className="h-6 shrink-0 inline-flex items-center gap-0.5 md:ml-1 md:pl-1.5 md:border-l md:border-[var(--sdr-border)]/70"
                       title="Скорость водопада (0 — пауза, 1× — стандартная, можно ввести любое значение)"
                     >
-                      <span className="hidden md:inline text-[10px] text-[var(--sdr-text-disabled)] mr-0.5">
+                      <span className="hidden md:inline text-[10px] text-[var(--sdr-text-disabled)] mr-0.5 whitespace-nowrap">
                         Водопад:
                       </span>
                       <button
                         type="button"
                         onClick={stepDown}
                         title="Замедлить водопад"
-                        className="px-1.5 py-0.5 rounded border border-[var(--sdr-border)] bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] font-mono leading-none"
+                        className="h-6 w-6 shrink-0 inline-flex items-center justify-center rounded border border-[var(--sdr-border)] bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] font-mono leading-none"
                       >
                         −
                       </button>
-                      <div className="flex items-center bg-[var(--sdr-frame-bg)] border border-[var(--sdr-border)] rounded px-1 py-0.5">
+                      <div className="h-6 inline-flex items-center bg-[var(--sdr-frame-bg)] border border-[var(--sdr-border)] rounded px-1">
                         <input
                           type="number"
                           min={0}
@@ -2726,7 +2741,7 @@ export default function App() {
                         type="button"
                         onClick={stepUp}
                         title="Ускорить водопад"
-                        className="px-1.5 py-0.5 rounded border border-[var(--sdr-border)] bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] font-mono leading-none"
+                        className="h-6 w-6 shrink-0 inline-flex items-center justify-center rounded border border-[var(--sdr-border)] bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] font-mono leading-none"
                       >
                         +
                       </button>
@@ -2736,16 +2751,16 @@ export default function App() {
               </div>
 
               {/* Oscilloscope X-Axis Frequency Cursors & Δf + Collapse */}
-              <div className="flex flex-wrap items-center gap-1">
-                <Ruler className="w-3 h-3 text-[var(--sdr-text-disabled)] hidden sm:inline" />
+              <div className="flex flex-wrap items-center gap-1 min-w-0">
+                <Ruler className="w-3 h-3 text-[var(--sdr-text-disabled)] hidden sm:inline shrink-0" />
 
                 <button
                   type="button"
                   onClick={handleToggleCursor1}
                   title="Добавить / убрать измерительную метку M1 (перетаскивайте по графику по оси X)"
-                  className={`flex items-center gap-1 px-2 py-0.5 rounded border transition-colors ${
+                  className={`h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border transition-colors ${
                     cursor1Freq !== null
-                      ? 'bg-emerald-600/25 border-emerald-400 text-emerald-200 font-semibold'
+                      ? 'bg-emerald-600/25 border-emerald-400 text-emerald-200 font-semibold font-mono'
                       : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] border-[var(--sdr-border)]'
                   }`}
                 >
@@ -2759,9 +2774,9 @@ export default function App() {
                   type="button"
                   onClick={handleToggleCursor2}
                   title="Добавить / убрать вторую метку M2 для расчёта разницы частот Δf"
-                  className={`flex items-center gap-1 px-2 py-0.5 rounded border transition-colors ${
+                  className={`h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border transition-colors ${
                     cursor2Freq !== null
-                      ? 'bg-orange-600/25 border-orange-400 text-orange-200 font-semibold'
+                      ? 'bg-orange-600/25 border-orange-400 text-orange-200 font-semibold font-mono'
                       : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] border-[var(--sdr-border)]'
                   }`}
                 >
@@ -2774,7 +2789,7 @@ export default function App() {
                 {cursor1Freq !== null && cursor2Freq !== null && (
                   <>
                     <span
-                      className={`px-1.5 py-0.5 rounded font-mono font-semibold border ${
+                      className={`h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center rounded font-mono font-semibold border ${
                         cursorsLocked
                           ? 'bg-amber-950/50 border-amber-400/70 text-amber-200'
                           : 'bg-black/40 border-slate-500/50 text-slate-100'
@@ -2792,13 +2807,13 @@ export default function App() {
                           ? 'Открепить метки M1 и M2 (передвигать по отдельности)'
                           : 'Замочек: сцепить M1 и M2, чтобы двигать обе метки сразу с тем же Δf'
                       }
-                      className={`flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors ${
+                      className={`h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border transition-colors ${
                         cursorsLocked
                           ? 'bg-amber-500/25 border-amber-400 text-amber-200 font-semibold'
                           : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] border-[var(--sdr-border)] text-[var(--sdr-text-disabled)] hover:text-white'
                       }`}
                     >
-                      {cursorsLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                      {cursorsLocked ? <Lock className="w-3 h-3 shrink-0" /> : <Unlock className="w-3 h-3 shrink-0" />}
                       <span className="hidden sm:inline">Замок</span>
                     </button>
                   </>
@@ -2813,7 +2828,7 @@ export default function App() {
                       setCursorsLocked(false);
                     }}
                     title="Убрать все метки с графика"
-                    className="p-0.5 rounded border border-[var(--sdr-border)] bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] text-[var(--sdr-text-disabled)] hover:text-white transition-colors"
+                    className="h-6 w-6 shrink-0 inline-flex items-center justify-center rounded border border-[var(--sdr-border)] bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] text-[var(--sdr-text-disabled)] hover:text-white transition-colors"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -2823,9 +2838,9 @@ export default function App() {
                   type="button"
                   onClick={toggleShowAnalyzerBar}
                   title="Свернуть панель Hold и меток"
-                  className="ml-1 flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-[var(--sdr-border)] bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] text-[var(--sdr-text-disabled)] hover:text-[var(--sdr-text)] transition-colors"
+                  className="h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border border-[var(--sdr-border)] bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] text-[var(--sdr-text-disabled)] hover:text-[var(--sdr-text)] transition-colors"
                 >
-                  <ChevronUp className="w-3.5 h-3.5" />
+                  <ChevronUp className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">Свернуть</span>
                 </button>
               </div>
@@ -2928,10 +2943,19 @@ export default function App() {
           />
         </div>
 
-        {/* Right Waterfall Controls Column (Zoom, Max, Min, Auto) */}
-        <aside className="w-16 shrink-0 h-full overflow-y-auto flex flex-col items-center justify-start py-2 gap-2.5 bg-[var(--sdr-window-bg)] border-l border-[var(--sdr-border)] text-[11px] select-none">
-          <div className="flex flex-col items-center gap-1">
-            <span>Zoom</span>
+        {/* Right Waterfall Controls Column (Zoom, Max, Min, Auto) — Collapsible */}
+        {showRightPanel ? (
+          <aside className="w-16 shrink-0 h-full overflow-y-auto flex flex-col items-center justify-start pb-2 gap-2.5 bg-[var(--sdr-window-bg)] border-l border-[var(--sdr-border)] text-[11px] select-none">
+            <button
+              type="button"
+              onClick={toggleShowRightPanel}
+              title="Скрыть боковую панель (Zoom / Max / Min)"
+              className="w-full h-6 shrink-0 flex items-center justify-center border-b border-[var(--sdr-border)] bg-[var(--sdr-window-bg)] hover:bg-[var(--sdr-header-hover)] text-[var(--sdr-text-disabled)] hover:text-[var(--sdr-text)] transition-colors"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+            <div className="flex flex-col items-center gap-1">
+              <span>Zoom</span>
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -3090,7 +3114,21 @@ export default function App() {
               Auto ∞
             </button>
           </div>
-        </aside>
+          </aside>
+        ) : (
+          <button
+            type="button"
+            onClick={toggleShowRightPanel}
+            title="Показать боковую панель (Zoom / Max / Min / Auto)"
+            aria-label="Показать панель Zoom, Max и Min"
+            className="w-5 shrink-0 h-full flex flex-col items-center justify-center gap-2 bg-[var(--sdr-window-bg)] hover:bg-[var(--sdr-header-hover)] border-l border-[var(--sdr-border)] text-[var(--sdr-text-disabled)] hover:text-[var(--sdr-text)] transition-colors select-none"
+          >
+            <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
+            <span className="text-[9px] font-mono tracking-widest uppercase [writing-mode:vertical-rl] rotate-180 opacity-80">
+              Zoom · dB
+            </span>
+          </button>
+        )}
       </div>
 
       <CreditsModal open={showCredits} onClose={() => setShowCredits(false)} />

@@ -1,10 +1,16 @@
 name: Build Android APK
 
-# Builds the Android APK (Capacitor + Vite + native RTL-SDR USB OTG bridge).
-# Runs on every push and can also be started manually: Actions -> Build Android APK -> Run workflow.
+# Builds the Android APK (Capacitor + Vite + native RTL-SDR USB OTG bridge)
+# and publishes it to GitHub Releases (latest).
+# Runs on every branch push and can also be started manually: Actions -> Build Android APK -> Run workflow.
 on:
   push:
+    branches:
+      - '**'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build_android:
@@ -25,16 +31,21 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Stamp APK version
+        run: |
+          APP_VER=$(node -p "require('./package.json').version")
+          FULL_VER="${APP_VER}.${{ github.run_number }}"
+          APK_FILE="sdrpp-web-v${FULL_VER}.apk"
+          echo "VITE_APP_VERSION=${FULL_VER}" >> "$GITHUB_ENV"
+          echo "FULL_VER=${FULL_VER}" >> "$GITHUB_ENV"
+          echo "APK_FILE=${APK_FILE}" >> "$GITHUB_ENV"
+          sed -i "s/versionCode [0-9]*/versionCode ${{ github.run_number }}/; s/versionName \".*\"/versionName \"${FULL_VER}\"/" android/app/build.gradle
+          echo "Building SDR++ Web APK ${FULL_VER}"
+
       - name: Install dependencies & sync Capacitor Android
         run: |
           npm ci || npm install
           npm run android:sync
-
-      - name: Stamp APK version
-        run: |
-          APP_VER=$(node -p "require('./package.json').version")
-          sed -i "s/versionCode [0-9]*/versionCode ${{ github.run_number }}/; s/versionName \".*\"/versionName \"${APP_VER}.${{ github.run_number }}\"/" android/app/build.gradle
-          echo "Building SDR++ APK ${APP_VER}.${{ github.run_number }}"
 
       - name: Build Debug APK
         run: |
@@ -42,11 +53,20 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Recover APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk sdrpp.apk
+      - name: Prepare APK file
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk "${APK_FILE}"
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: sdrpp_android
-          path: sdrpp.apk
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${FULL_VER}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${APK_FILE}" --clobber
+          else
+            gh release create "${TAG}" "${APK_FILE}" \
+              --title "SDR++ Web ${TAG}" \
+              --notes "Android APK сборка SDR++ Web ${TAG} (коммит \`${GITHUB_SHA::7}\`)." \
+              --target "${GITHUB_SHA}" \
+              --latest
+          fi

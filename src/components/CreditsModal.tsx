@@ -36,9 +36,9 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => 
       >
         <div className="flex items-center justify-between border-b border-[var(--sdr-border)] pb-3 mb-4">
           <div className="flex items-center gap-3">
-            <img src="/sdrpp.png" alt="SDR++" className="w-9 h-9 rounded" />
+            <img src="/sdrpp.png" alt="SDR++ Web" className="w-9 h-9 rounded" />
             <div>
-              <h2 className="text-base font-bold">SDR++ v1.2.1 (Web Edition)</h2>
+              <h2 className="text-base font-bold">SDR++ Web v{__APP_VERSION__}</h2>
               <p className="text-xs text-[var(--sdr-text-disabled)]">
                 The bloat-free SDR software — RomanMod fork (with Top Signals & Peak Labels)
               </p>

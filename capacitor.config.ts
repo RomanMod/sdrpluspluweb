@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'org.sdrpp.web',
-  appName: 'SDR++',
+  appName: 'SDR++ Web',
   webDir: 'dist',
   server: {
     androidScheme: 'http',

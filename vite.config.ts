@@ -1,9 +1,18 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
+  version: string;
+};
+const appVersion = process.env.VITE_APP_VERSION || process.env.APP_VERSION || pkg.version;
+
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+  },
   plugins: [
     react(),
     tailwindcss(),
@@ -19,12 +28,12 @@ export default defineConfig({
       ],
       manifest: {
         id: '/',
-        name: 'SDR++ — The bloat-free SDR software',
-        short_name: 'SDR++',
+        name: 'SDR++ Web — The bloat-free SDR software',
+        short_name: 'SDR++ Web',
         description:
           'SDR++ Web: cross-platform Software Defined Radio receiver, waterfall spectrum analyzer, analog radio demodulator, and Top Signals band ranker.',
         theme_color: '#1e1e1e',
-        background_color: '#0b0e14',
+        background_color: '#020612',
         display: 'standalone',
         orientation: 'any',
         start_url: '/',

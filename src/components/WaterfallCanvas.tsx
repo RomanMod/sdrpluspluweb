@@ -130,6 +130,7 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
   const [hoverInfo, setHoverInfo] = useState<{ freq: number; db: number } | null>(null);
   const [hoverCursorStyle, setHoverCursorStyle] = useState<'crosshair' | 'ew-resize' | 'ns-resize' | 'pointer'>('crosshair');
   const [hoverPeakThresh, setHoverPeakThresh] = useState(false);
+  const [draggingPeakThresh, setDraggingPeakThresh] = useState(false);
 
   // Waterfall offscreen buffer
   const wfCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -911,12 +912,12 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       const rawThreshY = fftMaxY - (peakLevelDb - fftMin) * scaleFactor;
       const inPlot = rawThreshY >= fftMinY && rawThreshY <= fftMaxY;
       const lineY = inPlot ? Math.round(rawThreshY) + 0.5 : rawThreshY < fftMinY ? fftMinY : fftMaxY;
-      const isThreshActive = hoverPeakThresh || dragRef.current?.type === 'peakThresh';
+      const isThreshActive = hoverPeakThresh || draggingPeakThresh;
 
       if (inPlot) {
         ctx.save();
-        ctx.strokeStyle = isThreshActive ? 'rgba(74, 222, 128, 0.92)' : 'rgba(34, 197, 94, 0.55)';
-        ctx.lineWidth = isThreshActive ? 1.5 : 1;
+        ctx.strokeStyle = isThreshActive ? 'rgba(74, 222, 128, 0.95)' : 'rgba(34, 197, 94, 0.65)';
+        ctx.lineWidth = isThreshActive ? 1.75 : 1.25;
         ctx.setLineDash([5, 5]);
         ctx.beginPath();
         ctx.moveTo(fftMinX, lineY);
@@ -928,8 +929,8 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       const dbStr = Number.isInteger(peakLevelDb) ? peakLevelDb.toFixed(0) : peakLevelDb.toFixed(1);
       const pillText = inPlot ? dbStr : `${rawThreshY < fftMinY ? '▲' : '▼'}${dbStr}`;
       ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-      const pillW = Math.min(AXIS_LEFT - 4, Math.max(26, ctx.measureText(pillText).width + 8));
-      const pillH = 14;
+      const pillW = Math.min(AXIS_LEFT - 4, Math.max(28, ctx.measureText(pillText).width + 8));
+      const pillH = 16;
       const pillX = fftMinX - pillW - 3;
       const pillY = inPlot
         ? Math.max(fftMinY + 1, Math.min(fftMaxY - pillH - 1, lineY - pillH / 2))
@@ -939,15 +940,15 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
 
       ctx.fillStyle = isThreshActive ? '#14532d' : '#052e16';
       ctx.fillRect(pillX, pillY, pillW, pillH);
-      ctx.strokeStyle = isThreshActive ? '#86efac' : 'rgba(34, 197, 94, 0.85)';
-      ctx.lineWidth = isThreshActive ? 1.25 : 1;
+      ctx.strokeStyle = isThreshActive ? '#86efac' : 'rgba(34, 197, 94, 0.9)';
+      ctx.lineWidth = isThreshActive ? 1.5 : 1;
       ctx.strokeRect(pillX, pillY, pillW, pillH);
       if (inPlot) {
-        ctx.fillStyle = isThreshActive ? '#86efac' : 'rgba(34, 197, 94, 0.85)';
+        ctx.fillStyle = isThreshActive ? '#86efac' : 'rgba(34, 197, 94, 0.9)';
         ctx.beginPath();
-        ctx.moveTo(pillX + pillW, Math.max(pillY + 2, lineY - 3));
+        ctx.moveTo(pillX + pillW, Math.max(pillY + 2, lineY - 3.5));
         ctx.lineTo(fftMinX, lineY);
-        ctx.lineTo(pillX + pillW, Math.min(pillY + pillH - 2, lineY + 3));
+        ctx.lineTo(pillX + pillW, Math.min(pillY + pillH - 2, lineY + 3.5));
         ctx.closePath();
         ctx.fill();
       }
@@ -956,13 +957,32 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       ctx.textBaseline = 'middle';
       ctx.fillText(pillText, pillX + pillW / 2, pillY + pillH / 2 + 0.5, pillW - 2);
 
+      // Show a crisp compact drag indicator only while hovering or actively dragging the threshold
+      if (isThreshActive && inPlot) {
+        const hint = `⇅ Порог ${peakLevelDb.toFixed(1)} dB`;
+        ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        const hw = ctx.measureText(hint).width + 12;
+        const hh = 16;
+        const hx = fftMinX + 6;
+        const hy = lineY - hh - 4 >= fftMinY ? lineY - hh - 4 : Math.min(fftMaxY - hh - 2, lineY + 5);
+        ctx.fillStyle = 'rgba(5, 46, 22, 0.92)';
+        ctx.fillRect(hx, hy, hw, hh);
+        ctx.strokeStyle = '#4ade80';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(hx, hy, hw, hh);
+        ctx.fillStyle = '#dcfce7';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(hint, hx + 6, hy + hh / 2 + 0.5);
+      }
+
       peakThreshHitboxRef.current = {
         lineY,
         inPlot,
-        pillX1: pillX,
-        pillY1: pillY,
-        pillX2: fftMinX,
-        pillY2: pillY + pillH,
+        pillX1: 0,
+        pillY1: pillY - 6,
+        pillX2: fftMinX + 6,
+        pillY2: pillY + pillH + 6,
       };
     } else {
       peakThreshHitboxRef.current = null;
@@ -1547,6 +1567,7 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
     baselineOverlay,
     showAccuracyZones,
     hoverPeakThresh,
+    draggingPeakThresh,
   ]);
 
   const clampViewOffset = (off: number) => {
@@ -1554,13 +1575,23 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
     return Math.max(-halfMax, Math.min(halfMax, off));
   };
 
+  const getCanvasCoords = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const sx = rect.width > 0 ? dims.width / rect.width : 1;
+    const sy = rect.height > 0 ? dims.height / rect.height : 1;
+    return {
+      x: (clientX - rect.left) * sx,
+      y: (clientY - rect.top) * sy,
+    };
+  };
+
   const applyDragAtClientPos = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
     const drag = dragRef.current;
     if (!canvas || !drag) return;
-    const rect = canvas.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
+    const { x, y } = getCanvasCoords(clientX, clientY);
     const fftMinX = AXIS_LEFT;
     const dx = x - drag.startX;
     const dy = y - drag.startY;
@@ -1643,31 +1674,64 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
   useEffect(() => {
     const onWinMove = (ev: MouseEvent) => {
       if (!dragRef.current) return;
+      if (dragRef.current.type === 'peakThresh') {
+        ev.preventDefault();
+      }
       applyDragRef.current(ev.clientX, ev.clientY);
     };
+    const onWinTouchMove = (ev: TouchEvent) => {
+      if (!dragRef.current || ev.touches.length === 0) return;
+      if (dragRef.current.type === 'peakThresh') {
+        ev.preventDefault();
+      }
+      applyDragRef.current(ev.touches[0].clientX, ev.touches[0].clientY);
+    };
     const onWinUp = () => {
+      if (dragRef.current?.type === 'peakThresh') {
+        setDraggingPeakThresh(false);
+      }
       dragRef.current = null;
     };
     window.addEventListener('mousemove', onWinMove);
     window.addEventListener('mouseup', onWinUp);
+    window.addEventListener('touchmove', onWinTouchMove, { passive: false });
+    window.addEventListener('touchend', onWinUp);
+    window.addEventListener('touchcancel', onWinUp);
     return () => {
       window.removeEventListener('mousemove', onWinMove);
       window.removeEventListener('mouseup', onWinUp);
+      window.removeEventListener('touchmove', onWinTouchMove);
+      window.removeEventListener('touchend', onWinUp);
+      window.removeEventListener('touchcancel', onWinUp);
     };
   }, []);
 
+  const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (e.touches.length !== 1) return;
+    const { x, y } = getCanvasCoords(e.touches[0].clientX, e.touches[0].clientY);
+    const pth = peakThreshHitboxRef.current;
+    if (!pth) return;
+    const inPill = x >= pth.pillX1 && x <= pth.pillX2 && y >= pth.pillY1 && y <= pth.pillY2;
+    const nearLine = pth.inPlot && x >= AXIS_LEFT && x <= AXIS_LEFT + dataWidth && Math.abs(y - pth.lineY) <= 18;
+    if (inPill || nearLine) {
+      e.preventDefault();
+      dragRef.current = { type: 'peakThresh', startX: x, startY: y, initVal: display.peakLevelDb ?? -50 };
+      setDraggingPeakThresh(true);
+    }
+  };
+
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const { x, y } = getCanvasCoords(e.clientX, e.clientY);
     const fftMinX = AXIS_LEFT;
     const fftMinY = 6;
     const fftMaxY = fftMinY + fftPlotH;
 
-    // Check green peak threshold pill first
+    // Check green peak threshold pill on Y-axis first
     const pth = peakThreshHitboxRef.current;
     if (pth && x >= pth.pillX1 && x <= pth.pillX2 && y >= pth.pillY1 && y <= pth.pillY2) {
+      e.preventDefault();
       dragRef.current = { type: 'peakThresh', startX: x, startY: y, initVal: display.peakLevelDb ?? -50 };
+      setDraggingPeakThresh(true);
       return;
     }
 
@@ -1724,18 +1788,20 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       return;
     }
 
+    // Drag green peak threshold line anywhere across spectrum plot (takes priority over bookmarks)
+    if (pth && pth.inPlot && x >= fftMinX && x <= fftMinX + dataWidth && Math.abs(y - pth.lineY) <= 12) {
+      e.preventDefault();
+      dragRef.current = { type: 'peakThresh', startX: x, startY: y, initVal: display.peakLevelDb ?? -50 };
+      setDraggingPeakThresh(true);
+      return;
+    }
+
     // Check bookmark click
     for (const hb of bookmarkHitboxesRef.current) {
       if (x >= hb.x1 && x <= hb.x2 && y >= hb.y1 && y <= hb.y2) {
         onSelectBookmark(hb.bm);
         return;
       }
-    }
-
-    // Drag green peak threshold line anywhere across spectrum plot
-    if (pth && pth.inPlot && x >= fftMinX && x <= fftMinX + dataWidth && Math.abs(y - pth.lineY) <= 7) {
-      dragRef.current = { type: 'peakThresh', startX: x, startY: y, initVal: display.peakLevelDb ?? -50 };
-      return;
     }
 
     // Splitter drag
@@ -1791,9 +1857,7 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const { x, y } = getCanvasCoords(e.clientX, e.clientY);
     const fftMinX = AXIS_LEFT;
     const fftMinY = 6;
     const fftMaxY = fftMinY + fftPlotH;
@@ -1811,7 +1875,7 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
     // Update cursor style when hovering interactive handles
     const pth = peakThreshHitboxRef.current;
     const isOverThreshPill = Boolean(pth && x >= pth.pillX1 && x <= pth.pillX2 && y >= pth.pillY1 && y <= pth.pillY2);
-    const isOverThreshLine = Boolean(pth && pth.inPlot && x >= fftMinX && x <= fftMinX + dataWidth && Math.abs(y - pth.lineY) <= 7);
+    const isOverThreshLine = Boolean(pth && pth.inPlot && x >= fftMinX && x <= fftMinX + dataWidth && Math.abs(y - pth.lineY) <= 12);
 
     let nextStyle: 'crosshair' | 'ew-resize' | 'ns-resize' | 'pointer' = 'crosshair';
     if (isOverThreshPill) {
@@ -1855,6 +1919,9 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
   };
 
   const handleMouseUp = () => {
+    if (dragRef.current?.type === 'peakThresh') {
+      setDraggingPeakThresh(false);
+    }
     dragRef.current = null;
   };
 
@@ -1866,9 +1933,20 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       onUpdateZoom(nextBw);
       return;
     }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const { x, y } = getCanvasCoords(e.clientX, e.clientY);
+    const pth = peakThreshHitboxRef.current;
+    if (
+      pth &&
+      ((x >= pth.pillX1 && x <= pth.pillX2 && y >= pth.pillY1 && y <= pth.pillY2) ||
+        (pth.inPlot && x >= AXIS_LEFT && x <= AXIS_LEFT + dataWidth && Math.abs(y - pth.lineY) <= 12))
+    ) {
+      const cur = display.peakLevelDb ?? -50;
+      const step = e.shiftKey ? 5 : e.altKey ? 0.5 : 1;
+      const dir = e.deltaY < 0 ? 1 : -1;
+      const next = Math.round(Math.max(fftMin, Math.min(fftMax, cur + dir * step)) * 2) / 2;
+      onChangePeakLevelDb?.(next);
+      return;
+    }
     const fftMaxY = 6 + fftPlotH;
     if (y >= fftMaxY && y <= fftMaxY + AXIS_BOTTOM && x >= AXIS_LEFT) {
       const dir = e.deltaY < 0 ? 1 : -1;
@@ -1909,6 +1987,7 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
+        onTouchStart={handleTouchStart}
         onMouseLeave={() => {
           setHoverInfo(null);
           setHoverPeakThresh(false);

@@ -1,6 +1,6 @@
 {
 	"appId": "org.sdrpp.web",
-	"appName": "SDR++",
+	"appName": "SDR++ Web",
 	"webDir": "dist",
 	"server": {
 		"androidScheme": "http",
