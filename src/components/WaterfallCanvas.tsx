@@ -233,6 +233,9 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
 
   const dfBridgeHitboxRef = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
 
+  // Track recent touch interaction so compatibility mouse events don't double-trigger
+  const lastTouchMsRef = useRef<number>(0);
+
   // Dragging state
   const dragRef = useRef<
     | null
@@ -1680,10 +1683,9 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       applyDragRef.current(ev.clientX, ev.clientY);
     };
     const onWinTouchMove = (ev: TouchEvent) => {
-      if (!dragRef.current || ev.touches.length === 0) return;
-      if (dragRef.current.type === 'peakThresh') {
-        ev.preventDefault();
-      }
+      if (!dragRef.current || ev.touches.length !== 1) return;
+      lastTouchMsRef.current = performance.now();
+      ev.preventDefault();
       applyDragRef.current(ev.touches[0].clientX, ev.touches[0].clientY);
     };
     const onWinUp = () => {
@@ -1692,44 +1694,41 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       }
       dragRef.current = null;
     };
+    const onWinTouchEnd = () => {
+      lastTouchMsRef.current = performance.now();
+      onWinUp();
+    };
     window.addEventListener('mousemove', onWinMove);
     window.addEventListener('mouseup', onWinUp);
     window.addEventListener('touchmove', onWinTouchMove, { passive: false });
-    window.addEventListener('touchend', onWinUp);
-    window.addEventListener('touchcancel', onWinUp);
+    window.addEventListener('touchend', onWinTouchEnd);
+    window.addEventListener('touchcancel', onWinTouchEnd);
     return () => {
       window.removeEventListener('mousemove', onWinMove);
       window.removeEventListener('mouseup', onWinUp);
       window.removeEventListener('touchmove', onWinTouchMove);
-      window.removeEventListener('touchend', onWinUp);
-      window.removeEventListener('touchcancel', onWinUp);
+      window.removeEventListener('touchend', onWinTouchEnd);
+      window.removeEventListener('touchcancel', onWinTouchEnd);
     };
   }, []);
 
-  const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
-    if (e.touches.length !== 1) return;
-    const { x, y } = getCanvasCoords(e.touches[0].clientX, e.touches[0].clientY);
-    const pth = peakThreshHitboxRef.current;
-    if (!pth) return;
-    const inPill = x >= pth.pillX1 && x <= pth.pillX2 && y >= pth.pillY1 && y <= pth.pillY2;
-    const nearLine = pth.inPlot && x >= AXIS_LEFT && x <= AXIS_LEFT + dataWidth && Math.abs(y - pth.lineY) <= 18;
-    if (inPill || nearLine) {
-      e.preventDefault();
-      dragRef.current = { type: 'peakThresh', startX: x, startY: y, initVal: display.peakLevelDb ?? -50 };
-      setDraggingPeakThresh(true);
-    }
-  };
-
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const { x, y } = getCanvasCoords(e.clientX, e.clientY);
+  const startDragAt = (
+    x: number,
+    y: number,
+    options: { isTouch: boolean; button?: number; shiftKey?: boolean; preventDefault?: () => void }
+  ) => {
+    const { isTouch, button = 0, shiftKey = false, preventDefault } = options;
     const fftMinX = AXIS_LEFT;
     const fftMinY = 6;
     const fftMaxY = fftMinY + fftPlotH;
+    const lineTol = isTouch ? 18 : 12;
+    const cursorLineTol = isTouch ? 16 : 8;
+    const bwEdgeTol = isTouch ? 14 : 5;
 
     // Check green peak threshold pill on Y-axis first
     const pth = peakThreshHitboxRef.current;
     if (pth && x >= pth.pillX1 && x <= pth.pillX2 && y >= pth.pillY1 && y <= pth.pillY2) {
-      e.preventDefault();
+      preventDefault?.();
       dragRef.current = { type: 'peakThresh', startX: x, startY: y, initVal: display.peakLevelDb ?? -50 };
       setDraggingPeakThresh(true);
       return;
@@ -1738,7 +1737,9 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
     // Check oscilloscope cursor handles/lines
     const pairReady = cursorsLocked && cursor1Freq !== null && cursor2Freq !== null;
     for (const ch of cursorHitboxesRef.current) {
-      const inBadge = x >= ch.badgeX1 && x <= ch.badgeX2 && y >= ch.badgeY1 && y <= ch.badgeY2;
+      const pad = isTouch ? 6 : 0;
+      const inBadge =
+        x >= ch.badgeX1 - pad && x <= ch.badgeX2 + pad && y >= ch.badgeY1 - pad && y <= ch.badgeY2 + pad;
       if (ch.offscreen) {
         if (inBadge) {
           const broughtFreq = Math.max(0, lowerFreq + viewBandwidth * (ch.id === 'cursor1' ? 0.35 : 0.65));
@@ -1761,7 +1762,7 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
         }
         continue;
       }
-      const nearLine = Math.abs(x - ch.cx) <= 8 && y >= fftMinY && y <= fftMaxY;
+      const nearLine = Math.abs(x - ch.cx) <= cursorLineTol && y >= fftMinY && y <= fftMaxY;
       if (inBadge || nearLine) {
         dragRef.current = {
           type: ch.id,
@@ -1789,8 +1790,8 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
     }
 
     // Drag green peak threshold line anywhere across spectrum plot (takes priority over bookmarks)
-    if (pth && pth.inPlot && x >= fftMinX && x <= fftMinX + dataWidth && Math.abs(y - pth.lineY) <= 12) {
-      e.preventDefault();
+    if (pth && pth.inPlot && x >= fftMinX && x <= fftMinX + dataWidth && Math.abs(y - pth.lineY) <= lineTol) {
+      preventDefault?.();
       dragRef.current = { type: 'peakThresh', startX: x, startY: y, initVal: display.peakLevelDb ?? -50 };
       setDraggingPeakThresh(true);
       return;
@@ -1804,14 +1805,12 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       }
     }
 
-    // Splitter drag
-    if (display.showWaterfall && Math.abs(y - wfTop) <= 6 && x >= fftMinX) {
-      dragRef.current = { type: 'splitter', startX: x, startY: y, initVal: clampedFftAreaH };
-      return;
-    }
-
-    // Frequency scale drag (pans viewOffset in baseband audio mode, tunes centerFreq in RF mode)
-    if (y >= fftMaxY && y <= fftMaxY + AXIS_BOTTOM && x >= fftMinX) {
+    // Frequency scale drag (pans viewOffset in baseband audio mode, tunes centerFreq in RF mode).
+    // Checked before the splitter so the entire ruler bar (plus a slight touch margin above it)
+    // reliably pans/tunes instead of accidentally resizing the waterfall.
+    const scaleTop = isTouch ? fftMaxY - 8 : fftMaxY;
+    const scaleBottom = fftMaxY + AXIS_BOTTOM;
+    if (y >= scaleTop && y <= scaleBottom && x >= fftMinX) {
       if (basebandAudioMode) {
         dragRef.current = { type: 'panView', startX: x, startY: y, initVal: viewOffset };
       } else {
@@ -1820,10 +1819,17 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       return;
     }
 
+    // Splitter drag (just below the frequency ruler bar, at the top edge of the waterfall)
+    const splitterBottom = isTouch ? wfTop + 12 : wfTop + 6;
+    if (display.showWaterfall && y > scaleBottom && y <= splitterBottom && x >= fftMinX) {
+      dragRef.current = { type: 'splitter', startX: x, startY: y, initVal: clampedFftAreaH };
+      return;
+    }
+
     if (x < fftMinX) return;
 
     if (!radioEnabled) {
-      if (e.button === 2 || e.shiftKey || viewBandwidth < sampleRate) {
+      if (button === 2 || shiftKey || viewBandwidth < sampleRate) {
         dragRef.current = { type: 'panView', startX: x, startY: y, initVal: viewOffset };
       }
       return;
@@ -1835,17 +1841,17 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
     const vfoLeftX = fftMinX + (centerFreq + vfoLowerOff - lowerFreq) * horizScale;
     const vfoRightX = fftMinX + (centerFreq + vfoUpperOff - lowerFreq) * horizScale;
 
-    if (Math.abs(x - vfoLeftX) <= 5 && vfoMode !== 'USB') {
+    if (Math.abs(x - vfoLeftX) <= bwEdgeTol && vfoMode !== 'USB') {
       dragRef.current = { type: 'leftBw', startX: x, startY: y, initVal: vfoBandwidth };
       return;
     }
-    if (Math.abs(x - vfoRightX) <= 5 && vfoMode !== 'LSB') {
+    if (Math.abs(x - vfoRightX) <= bwEdgeTol && vfoMode !== 'LSB') {
       dragRef.current = { type: 'rightBw', startX: x, startY: y, initVal: vfoBandwidth };
       return;
     }
 
     // Right click or Shift+drag pans viewOffset
-    if (e.button === 2 || e.shiftKey) {
+    if (button === 2 || shiftKey) {
       dragRef.current = { type: 'panView', startX: x, startY: y, initVal: viewOffset };
       return;
     }
@@ -1854,6 +1860,30 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
     const clickedFreq = lowerFreq + ((x - fftMinX) / dataWidth) * viewBandwidth;
     onTuneVfo(clickedFreq);
     dragRef.current = { type: 'vfo', startX: x, startY: y, initVal: clickedFreq };
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    lastTouchMsRef.current = performance.now();
+    if (e.touches.length !== 1) {
+      if (dragRef.current?.type === 'peakThresh') {
+        setDraggingPeakThresh(false);
+      }
+      dragRef.current = null;
+      return;
+    }
+    const { x, y } = getCanvasCoords(e.touches[0].clientX, e.touches[0].clientY);
+    startDragAt(x, y, { isTouch: true });
+  };
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (performance.now() - lastTouchMsRef.current < 600) return;
+    const { x, y } = getCanvasCoords(e.clientX, e.clientY);
+    startDragAt(x, y, {
+      isTouch: false,
+      button: e.button,
+      shiftKey: e.shiftKey,
+      preventDefault: () => e.preventDefault(),
+    });
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -1905,10 +1935,10 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
     if (nextStyle === 'crosshair') {
       if (isOverThreshLine) {
         nextStyle = 'ns-resize';
-      } else if (display.showWaterfall && Math.abs(y - wfTop) <= 6 && x >= fftMinX) {
-        nextStyle = 'ns-resize';
       } else if (y >= fftMaxY && y <= fftMaxY + AXIS_BOTTOM && x >= fftMinX) {
         nextStyle = 'ew-resize';
+      } else if (display.showWaterfall && y > fftMaxY + AXIS_BOTTOM && y <= wfTop + 6 && x >= fftMinX) {
+        nextStyle = 'ns-resize';
       } else if (!radioEnabled && viewBandwidth < sampleRate && x >= fftMinX) {
         nextStyle = 'ew-resize';
       }
@@ -1982,8 +2012,8 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
     <div ref={containerRef} className="relative flex-1 min-h-0 w-full overflow-hidden select-none">
       <canvas
         ref={canvasRef}
-        style={{ width: dims.width, height: dims.height, cursor: hoverCursorStyle }}
-        className="block"
+        style={{ width: dims.width, height: dims.height, cursor: hoverCursorStyle, touchAction: 'none' }}
+        className="block touch-none"
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
