@@ -1079,8 +1079,7 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
         {baseline ? (
           <div className="text-[var(--sdr-text-disabled)] leading-tight space-y-0.5">
             <div>
-              {baseline.source === 'screen' ? 'Слепок (Фон экрана)' : 'Слепок (скан)'}:{' '}
-              {(baseline.f0 / 1e6).toFixed(2)}–{(baseline.f1 / 1e6).toFixed(2)} МГц ·{' '}
+              Слепок сканера: {(baseline.f0 / 1e6).toFixed(2)}–{(baseline.f1 / 1e6).toFixed(2)} МГц ·{' '}
               {baseline.agc ? 'AGC' : `${baseline.gainDb.toFixed(0)} дБ`} · шум{' '}
               {baseline.medianFloorDb.toFixed(0)} дБ (
               {new Date(baseline.t).toLocaleString('ru-RU', {
@@ -1093,10 +1092,10 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
             </div>
             {(Math.abs(baseline.gainDb - source.rtlGainDb) > 1.5 ||
               baseline.ds !== source.rtlDirectSampling ||
-              (baseline.source !== 'screen' &&
-                (settings.startFreq < baseline.f0 - 1000 || settings.stopFreq > baseline.f1 + 1000))) && (
+              settings.startFreq < baseline.f0 - 1000 ||
+              settings.stopFreq > baseline.f1 + 1000) && (
               <div className="text-amber-300">
-                ⚠ Gain/DS{baseline.source !== 'screen' ? ' или диапазон' : ''} отличаются от слепка — снимите слепок заново при тех же настройках.
+                ⚠ Gain/DS или диапазон отличаются от слепка — снимите слепок заново при тех же настройках.
               </div>
             )}
           </div>
@@ -1111,7 +1110,7 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
             type="button"
             disabled={running}
             onClick={() => void runSweep('baseline')}
-            title="Просканировать диапазон с отключённой антенной и запомнить карту внутренних помех"
+            title="Просканировать диапазон с отключённой антенной и запомнить карту внутренних помех (отдельно от «Фона» графика)"
             className="flex-1 py-1 px-1.5 rounded bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] border border-[var(--sdr-border)] disabled:opacity-40 font-medium text-[var(--sdr-text)]"
           >
             Снять слепок (без антенны)
@@ -1119,7 +1118,7 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
           {baseline && (
             <label
               className="flex items-center gap-1 cursor-pointer whitespace-nowrap text-[11px]"
-              title="Вычитать слепок только при запуске «Сканировать эфир». Для живого графика используйте кнопку «−Слепок» сверху."
+              title="Вычитать слепок только при запуске «Сканировать эфир». Для живого графика используется отдельная кнопка «−Фон» сверху."
             >
               <input
                 type="checkbox"

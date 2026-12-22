@@ -37,6 +37,8 @@ import {
   formatFreqCompact,
   loadBaselineLS,
   saveBaselineLS,
+  loadScreenBaselineLS,
+  saveScreenBaselineLS,
   synthesizeSpectrumLine,
 } from './engine/dspEngine';
 import { audioEngine } from './engine/audioEngine';
@@ -159,6 +161,7 @@ export default function App() {
   const [autoGainLive, setAutoGainLive] = useState(false);
   const lastAutoGainTsRef = useRef(0);
   const [baseline, setBaseline] = useState<BandBaseline | null>(() => loadBaselineLS());
+  const [screenBaseline, setScreenBaseline] = useState<BandBaseline | null>(() => loadScreenBaselineLS());
   const [graphSubtractBaseline, setGraphSubtractBaseline] = useState(false);
   const [showBaselineCurve, setShowBaselineCurve] = useState(false);
   const [capturingScreenBase, setCapturingScreenBase] = useState(false);
@@ -1603,8 +1606,8 @@ export default function App() {
         levelsTenths,
         source: 'screen',
       };
-      saveBaselineLS(savedBase);
-      setBaseline(savedBase);
+      saveScreenBaselineLS(savedBase);
+      setScreenBaseline(savedBase);
       setGraphSubtractBaseline(true);
       const durSec = Math.max(0.2, (performance.now() - acc.startedAtMs) / 1000).toFixed(1);
       pushDiagEvent(
@@ -1725,44 +1728,44 @@ export default function App() {
 
   const displayFFT = useMemo(
     () =>
-      graphSubtractBaseline && baseline && !isBasebandAudio
-        ? applyBaselineToSpectrum(rawFFT, baseline, activeCenterFreq, effectiveSampleRate)
+      graphSubtractBaseline && screenBaseline && !isBasebandAudio
+        ? applyBaselineToSpectrum(rawFFT, screenBaseline, activeCenterFreq, effectiveSampleRate)
         : rawFFT,
-    [rawFFT, graphSubtractBaseline, baseline, isBasebandAudio, activeCenterFreq, effectiveSampleRate]
+    [rawFFT, graphSubtractBaseline, screenBaseline, isBasebandAudio, activeCenterFreq, effectiveSampleRate]
   );
 
   const baselineStaleReasons = useMemo(() => {
-    if (!baseline || isBasebandAudio) return [] as string[];
+    if (!screenBaseline || isBasebandAudio) return [] as string[];
     const reasons: string[] = [];
-    if (baseline.agc !== source.rtlAgc) {
-      reasons.push(`AGC ${baseline.agc ? 'вкл→выкл' : 'выкл→вкл'}`);
+    if (screenBaseline.agc !== source.rtlAgc) {
+      reasons.push(`AGC ${screenBaseline.agc ? 'вкл→выкл' : 'выкл→вкл'}`);
     } else if (source.rtlAgc) {
       reasons.push('AGC включён (усиление плавает)');
-    } else if (Math.abs(baseline.gainDb - source.rtlGainDb) > 1.5) {
-      reasons.push(`Gain ${baseline.gainDb.toFixed(0)}≠${source.rtlGainDb.toFixed(0)} дБ`);
+    } else if (Math.abs(screenBaseline.gainDb - source.rtlGainDb) > 1.5) {
+      reasons.push(`Gain ${screenBaseline.gainDb.toFixed(0)}≠${source.rtlGainDb.toFixed(0)} дБ`);
     }
-    if (baseline.ds !== source.rtlDirectSampling) {
+    if (screenBaseline.ds !== source.rtlDirectSampling) {
       reasons.push('изменён Direct Sampling');
     }
-    if (baseline.sampleRate > 0 && Math.abs(baseline.sampleRate - effectiveSampleRate) > 1000) {
+    if (screenBaseline.sampleRate > 0 && Math.abs(screenBaseline.sampleRate - effectiveSampleRate) > 1000) {
       reasons.push(
-        `SR ${(baseline.sampleRate / 1e6).toFixed(2)}≠${(effectiveSampleRate / 1e6).toFixed(2)} МГц`
+        `SR ${(screenBaseline.sampleRate / 1e6).toFixed(2)}≠${(effectiveSampleRate / 1e6).toFixed(2)} МГц`
       );
     }
     const visLeft = activeCenterFreq + viewOffset - viewBandwidth / 2;
     const visRight = activeCenterFreq + viewOffset + viewBandwidth / 2;
-    if (visRight < baseline.f0 || visLeft > baseline.f1) {
+    if (visRight < screenBaseline.f0 || visLeft > screenBaseline.f1) {
       reasons.push('вне экрана');
-    } else if (baseline.source === 'screen') {
-      const baseCenter = (baseline.f0 + baseline.f1) / 2;
-      const maxShift = Math.max(5000, baseline.sampleRate * 0.02);
+    } else {
+      const baseCenter = (screenBaseline.f0 + screenBaseline.f1) / 2;
+      const maxShift = Math.max(5000, screenBaseline.sampleRate * 0.02);
       if (Math.abs(activeCenterFreq - baseCenter) > maxShift) {
         reasons.push(
           `сдвиг центра ${(baseCenter / 1e6).toFixed(2)}→${(activeCenterFreq / 1e6).toFixed(2)} МГц`
         );
       }
     }
-    if (playing && rawFFT.length >= 16 && visRight >= baseline.f0 && visLeft <= baseline.f1) {
+    if (playing && rawFFT.length >= 16 && visRight >= screenBaseline.f0 && visLeft <= screenBaseline.f1) {
       const n = rawFFT.length;
       const mid = n >> 1;
       const dcHalf = Math.max(3, Math.floor(n * 0.03));
@@ -1776,7 +1779,7 @@ export default function App() {
       if (samples.length >= 8) {
         samples.sort((a, b) => a - b);
         const liveFloor = samples[Math.floor(samples.length * 0.25)];
-        const delta = liveFloor - baseline.medianFloorDb;
+        const delta = liveFloor - screenBaseline.medianFloorDb;
         if (Math.abs(delta) > 10) {
           reasons.push(`шум ${delta > 0 ? '+' : ''}${delta.toFixed(0)} дБ`);
         }
@@ -1784,7 +1787,7 @@ export default function App() {
     }
     return reasons;
   }, [
-    baseline,
+    screenBaseline,
     isBasebandAudio,
     source.rtlAgc,
     source.rtlGainDb,
@@ -1799,23 +1802,23 @@ export default function App() {
 
   const baselineOverlay = useMemo(
     () =>
-      baseline && !isBasebandAudio && (graphSubtractBaseline || showBaselineCurve)
+      screenBaseline && !isBasebandAudio && (graphSubtractBaseline || showBaselineCurve)
         ? {
-            f0: baseline.f0,
-            f1: baseline.f1,
-            gainDb: baseline.gainDb,
-            agc: baseline.agc,
+            f0: screenBaseline.f0,
+            f1: screenBaseline.f1,
+            gainDb: screenBaseline.gainDb,
+            agc: screenBaseline.agc,
             currentGainDb: source.rtlGainDb,
             subtractActive: graphSubtractBaseline,
             showCurve: showBaselineCurve,
-            levelsTenths: baseline.levelsTenths,
+            levelsTenths: screenBaseline.levelsTenths,
             staleReason: baselineStaleReasons.length > 0 ? baselineStaleReasons[0] : undefined,
           }
         : null,
     [
       graphSubtractBaseline,
       showBaselineCurve,
-      baseline,
+      screenBaseline,
       isBasebandAudio,
       source.rtlGainDb,
       baselineStaleReasons,
@@ -2462,11 +2465,8 @@ export default function App() {
                   onLogEvent={pushDiagEvent}
                   baseline={baseline}
                   onChangeBaseline={(next) => {
+                    saveBaselineLS(next);
                     setBaseline(next);
-                    if (!next) {
-                      setGraphSubtractBaseline(false);
-                      setShowBaselineCurve(false);
-                    }
                   }}
                 />
               </AccordionSection>
@@ -2592,7 +2592,7 @@ export default function App() {
                   autoGridDir={autoGridDir}
                   autoGridSpeedKhz={autoGridSpeedKhz}
                   autoGainLive={autoGainLive}
-                  baseline={baseline}
+                  baseline={screenBaseline}
                   graphSubtractBaseline={graphSubtractBaseline}
                   showAccuracyZones={showAccuracyZones}
                   holdResetSerial={holdResetSerial}
@@ -2687,17 +2687,17 @@ export default function App() {
 
                 <button
                   type="button"
-                  disabled={!baseline}
+                  disabled={!screenBaseline}
                   onClick={() => setGraphSubtractBaseline((v) => !v)}
                   title={
-                    !baseline
-                      ? 'Сначала снимите слепок («Фон» или в разделе Top Signals)'
+                    !screenBaseline
+                      ? 'Сначала нажмите «Фон» (без антенны) — он хранится отдельно от слепка сканера Top Signals'
                       : baselineStaleReasons.length > 0
-                        ? `⚠ Слепок может быть неактуален: ${baselineStaleReasons.join(' · ')}. Нажмите «Фон», чтобы обновить.\n(${(baseline.f0 / 1e6).toFixed(2)}–${(baseline.f1 / 1e6).toFixed(2)} МГц, шум ${baseline.medianFloorDb.toFixed(1)} дБ)`
-                        : `Вычитать сохранённый слепок прямо на графике (${(baseline.f0 / 1e6).toFixed(2)}–${(baseline.f1 / 1e6).toFixed(2)} МГц, шум ${baseline.medianFloorDb.toFixed(1)} дБ)`
+                        ? `⚠ Фон может быть неактуален: ${baselineStaleReasons.join(' · ')}. Нажмите «Фон», чтобы обновить.\n(${(screenBaseline.f0 / 1e6).toFixed(2)}–${(screenBaseline.f1 / 1e6).toFixed(2)} МГц, шум ${screenBaseline.medianFloorDb.toFixed(1)} дБ)`
+                        : `Вычитать сохранённый «Фон» прямо на графике (независим от слепка сканера Top Signals)\n(${(screenBaseline.f0 / 1e6).toFixed(2)}–${(screenBaseline.f1 / 1e6).toFixed(2)} МГц, шум ${screenBaseline.medianFloorDb.toFixed(1)} дБ)`
                   }
                   className={`h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border transition-colors ${
-                    !baseline
+                    !screenBaseline
                       ? 'bg-[var(--sdr-button)] border-[var(--sdr-border)] opacity-45 cursor-not-allowed'
                       : baselineStaleReasons.length > 0
                         ? graphSubtractBaseline
@@ -2708,25 +2708,25 @@ export default function App() {
                           : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] border-[var(--sdr-border)]'
                   }`}
                 >
-                  {baseline && baselineStaleReasons.length > 0 && (
+                  {screenBaseline && baselineStaleReasons.length > 0 && (
                     <AlertTriangle className="w-3 h-3 shrink-0 text-amber-300" />
                   )}
-                  <span>−Слепок</span>
+                  <span>−Фон</span>
                 </button>
 
                 <button
                   type="button"
-                  disabled={!baseline}
+                  disabled={!screenBaseline}
                   onClick={() => setShowBaselineCurve((v) => !v)}
                   title={
-                    !baseline
-                      ? 'Нет сохранённого слепка для отображения'
+                    !screenBaseline
+                      ? 'Нет сохранённого «Фона» для отображения'
                       : baselineStaleReasons.length > 0
-                        ? `Показать/скрыть кривую слепка (⚠ ${baselineStaleReasons.join(' · ')})`
-                        : 'Показать/скрыть кривую сохранённого слепка пунктиром прямо на графике (видно, какие пики и шум запомнились)'
+                        ? `Показать/скрыть кривую «Фона» (⚠ ${baselineStaleReasons.join(' · ')})`
+                        : 'Показать/скрыть кривую сохранённого «Фона» пунктиром прямо на графике (видно, какие пики и шум запомнились)'
                   }
                   className={`h-6 px-1.5 whitespace-nowrap shrink-0 inline-flex items-center justify-center rounded border transition-colors ${
-                    !baseline
+                    !screenBaseline
                       ? 'bg-[var(--sdr-button)] border-[var(--sdr-border)] opacity-45 cursor-not-allowed'
                       : showBaselineCurve
                         ? baselineStaleReasons.length > 0
@@ -2976,8 +2976,12 @@ export default function App() {
                 </span>
                 {display.fftHold && <span className="text-sky-400">· Hold</span>}
                 {display.fftHoldInfinite && <span className="text-amber-400">· Фикс. ∞</span>}
-                {graphSubtractBaseline && baseline && (
-                  <span className="text-emerald-300 font-mono">· −Слепок</span>
+                {graphSubtractBaseline && screenBaseline && (
+                  <span
+                    className={`font-mono ${baselineStaleReasons.length > 0 ? 'text-amber-300' : 'text-emerald-300'}`}
+                  >
+                    · −Фон
+                  </span>
                 )}
                 {showAccuracyZones && <span className="text-slate-300">· Зоны</span>}
                 {rightWindowOnly && !isBasebandAudio && (

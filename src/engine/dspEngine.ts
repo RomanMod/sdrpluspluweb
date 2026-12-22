@@ -684,10 +684,11 @@ export function formatPeriodFromHz(freqHz: number): string {
 }
 
 export const BASELINE_LS_KEY = 'sdrpp_band_baseline';
+export const SCREEN_BASELINE_LS_KEY = 'sdrpp_screen_baseline';
 
-export function loadBaselineLS(): BandBaseline | null {
+function readBaselineKey(key: string): BandBaseline | null {
   try {
-    const raw = localStorage.getItem(BASELINE_LS_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as BandBaseline;
     if (!parsed || !Array.isArray(parsed.levelsTenths) || parsed.levelsTenths.length < 2) return null;
@@ -697,13 +698,41 @@ export function loadBaselineLS(): BandBaseline | null {
   }
 }
 
-export function saveBaselineLS(b: BandBaseline | null): void {
+function writeBaselineKey(key: string, b: BandBaseline | null): void {
   try {
-    if (!b) localStorage.removeItem(BASELINE_LS_KEY);
-    else localStorage.setItem(BASELINE_LS_KEY, JSON.stringify(b));
+    if (!b) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(b));
   } catch {
     // ignore quota errors
   }
+}
+
+export function loadBaselineLS(): BandBaseline | null {
+  const b = readBaselineKey(BASELINE_LS_KEY);
+  // Legacy shared slot may hold a single-screen Фон capture; keep it out of scanner baseline
+  if (b?.source === 'screen') return null;
+  return b;
+}
+
+export function saveBaselineLS(b: BandBaseline | null): void {
+  writeBaselineKey(BASELINE_LS_KEY, b);
+}
+
+export function loadScreenBaselineLS(): BandBaseline | null {
+  const screen = readBaselineKey(SCREEN_BASELINE_LS_KEY);
+  if (screen) return screen;
+  // Migrate legacy single-screen Фон capture from the old shared slot once
+  const legacy = readBaselineKey(BASELINE_LS_KEY);
+  if (legacy?.source === 'screen') {
+    writeBaselineKey(SCREEN_BASELINE_LS_KEY, legacy);
+    writeBaselineKey(BASELINE_LS_KEY, null);
+    return legacy;
+  }
+  return null;
+}
+
+export function saveScreenBaselineLS(b: BandBaseline | null): void {
+  writeBaselineKey(SCREEN_BASELINE_LS_KEY, b);
 }
 
 /**

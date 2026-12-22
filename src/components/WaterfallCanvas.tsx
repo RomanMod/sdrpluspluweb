@@ -661,7 +661,7 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
             ctx.textBaseline = 'bottom';
             ctx.fillStyle = isStale ? 'rgba(251, 191, 36, 0.78)' : 'rgba(110, 231, 183, 0.68)';
             const modePrefix =
-              subtractActive && showCurve ? '−слепок + кривая' : subtractActive ? '−слепок' : 'кривая слепка';
+              subtractActive && showCurve ? '−фон + кривая' : subtractActive ? '−фон' : 'кривая фона';
             const label =
               bw > 190
                 ? `${modePrefix} (${(f0 / 1e6).toFixed(2)}–${(f1 / 1e6).toFixed(2)} МГц${warnText ? ` · ⚠ ${warnText}` : ''})`
@@ -677,7 +677,7 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
         ctx.textBaseline = 'bottom';
         ctx.fillStyle = 'rgba(251, 191, 36, 0.48)';
         ctx.fillText(
-          `слепок вне экрана (${(f0 / 1e6).toFixed(2)}–${(f1 / 1e6).toFixed(2)} МГц)`,
+          `фон вне экрана (${(f0 / 1e6).toFixed(2)}–${(f1 / 1e6).toFixed(2)} МГц)`,
           fftMinX + 6,
           fftMaxY - 5
         );

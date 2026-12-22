@@ -480,7 +480,7 @@ export const DiagnosticLogPanel: React.FC<DiagnosticLogPanelProps> = ({
       `Источник: ${hwLabel} | SR: ${formatFreqCompact(sampleRate)} | DS: ${dsNames[source.rtlDirectSampling] ?? source.rtlDirectSampling}`,
       `Gain: ${source.rtlAgc ? 'AGC' : `${source.rtlGainDb.toFixed(1)} dB${autoGainLive ? ' (Авто)' : ''}`} | DC Block: ${source.dcBlocking ? 'on' : 'off'} | IQ Corr: ${source.iqImbalance ? 'on' : 'off'} | Bias-T: ${source.rtlBiasT ? 'on' : 'off'} | Offset: ${source.manualOffsetHz} Hz`,
       `Спектр: FFT ${display.fftSize} ${display.fftWindow} | Шкала Y: ${fftMin}..${fftMax} dB | Span: ${formatFreqCompact(viewBandwidth)} | Норм: ${display.normalizeSpectrum ? 'on' : 'off'} | Водопад: ${display.waterfallSpeed ?? 1}×`,
-      `Автосдвиг: ${autoGridDir === 0 ? 'выкл' : `${autoGridDir > 0 ? '+' : '−'}${autoGridSpeedKhz} кГц/с`} | −Слепок на графике: ${baseline ? `${graphSubtractBaseline ? 'on' : 'off'} [${baseRangeStr}]` : 'нет'} | Зоны: ${showAccuracyZones ? 'on' : 'off'} | Hold: ${holdModeStr} | Порог пиков: ${peakThreshStr}`,
+      `Автосдвиг: ${autoGridDir === 0 ? 'выкл' : `${autoGridDir > 0 ? '+' : '−'}${autoGridSpeedKhz} кГц/с`} | −Фон на графике: ${baseline ? `${graphSubtractBaseline ? 'on' : 'off'} [${baseRangeStr}]` : 'нет'} | Зоны: ${showAccuracyZones ? 'on' : 'off'} | Hold: ${holdModeStr} | Порог пиков: ${peakThreshStr}`,
     ];
 
     const formatInfHoldSection = (snap: InfHoldSnapshot | null): string[] => {
@@ -531,7 +531,7 @@ export const DiagnosticLogPanel: React.FC<DiagnosticLogPanelProps> = ({
     const frameLines = frames.map((fr, idx) => {
       const noiseLabel =
         fr.cleanActive && fr.cleanNoiseDb !== undefined
-          ? `Шум: ${fr.noiseDb.toFixed(1)} dB → после −Слепок: ${fr.cleanNoiseDb.toFixed(1)} dB`
+          ? `Шум: ${fr.noiseDb.toFixed(1)} dB → после −Фон: ${fr.cleanNoiseDb.toFixed(1)} dB`
           : `Шум: ${fr.noiseDb.toFixed(1)} dB`;
       const top = `[#${idx + 1}] ${fr.timeStr} | Центр: ${formatFreqCompact(fr.centerFreq, fr.viewBandwidth)} | VFO: ${formatFreqCompact(fr.vfoFreq, fr.viewBandwidth)} | ${noiseLabel}`;
 
@@ -579,7 +579,7 @@ export const DiagnosticLogPanel: React.FC<DiagnosticLogPanelProps> = ({
           pLines.length > 0
             ? pLines.join('\n')
             : `    (нет пиков ≥ +${MIN_LOG_PEAK_SNR} dB SNR)`;
-        return `${top}\n  [После −Слепок (на графике)]:\n${cleanSection}\n  [До слепка (сырой вход)]:\n${rawSection}${infFrameNote}`;
+        return `${top}\n  [После −Фон (на графике)]:\n${cleanSection}\n  [До фона (сырой вход)]:\n${rawSection}${infFrameNote}`;
       }
 
       if (fr.peaks.length === 0) {
