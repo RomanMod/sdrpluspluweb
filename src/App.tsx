@@ -23,6 +23,8 @@ import {
   Ruler,
   SlidersHorizontal,
   Sun,
+  Eye,
+  AlertTriangle,
   X,
 } from 'lucide-react';
 import { BANDPLANS, THEMES, imguiHexToCss } from './data/resources';
@@ -158,6 +160,7 @@ export default function App() {
   const lastAutoGainTsRef = useRef(0);
   const [baseline, setBaseline] = useState<BandBaseline | null>(() => loadBaselineLS());
   const [graphSubtractBaseline, setGraphSubtractBaseline] = useState(false);
+  const [showBaselineCurve, setShowBaselineCurve] = useState(false);
   const [capturingScreenBase, setCapturingScreenBase] = useState(false);
   const [screenBasePct, setScreenBasePct] = useState(0);
   const screenBaseAccumRef = useRef<{
@@ -1598,6 +1601,7 @@ export default function App() {
         sampleRate: acc.sr,
         medianFloorDb,
         levelsTenths,
+        source: 'screen',
       };
       saveBaselineLS(savedBase);
       setBaseline(savedBase);
@@ -1727,18 +1731,95 @@ export default function App() {
     [rawFFT, graphSubtractBaseline, baseline, isBasebandAudio, activeCenterFreq, effectiveSampleRate]
   );
 
+  const baselineStaleReasons = useMemo(() => {
+    if (!baseline || isBasebandAudio) return [] as string[];
+    const reasons: string[] = [];
+    if (baseline.agc !== source.rtlAgc) {
+      reasons.push(`AGC ${baseline.agc ? 'вкл→выкл' : 'выкл→вкл'}`);
+    } else if (source.rtlAgc) {
+      reasons.push('AGC включён (усиление плавает)');
+    } else if (Math.abs(baseline.gainDb - source.rtlGainDb) > 1.5) {
+      reasons.push(`Gain ${baseline.gainDb.toFixed(0)}≠${source.rtlGainDb.toFixed(0)} дБ`);
+    }
+    if (baseline.ds !== source.rtlDirectSampling) {
+      reasons.push('изменён Direct Sampling');
+    }
+    if (baseline.sampleRate > 0 && Math.abs(baseline.sampleRate - effectiveSampleRate) > 1000) {
+      reasons.push(
+        `SR ${(baseline.sampleRate / 1e6).toFixed(2)}≠${(effectiveSampleRate / 1e6).toFixed(2)} МГц`
+      );
+    }
+    const visLeft = activeCenterFreq + viewOffset - viewBandwidth / 2;
+    const visRight = activeCenterFreq + viewOffset + viewBandwidth / 2;
+    if (visRight < baseline.f0 || visLeft > baseline.f1) {
+      reasons.push('вне экрана');
+    } else if (baseline.source === 'screen') {
+      const baseCenter = (baseline.f0 + baseline.f1) / 2;
+      const maxShift = Math.max(5000, baseline.sampleRate * 0.02);
+      if (Math.abs(activeCenterFreq - baseCenter) > maxShift) {
+        reasons.push(
+          `сдвиг центра ${(baseCenter / 1e6).toFixed(2)}→${(activeCenterFreq / 1e6).toFixed(2)} МГц`
+        );
+      }
+    }
+    if (playing && rawFFT.length >= 16 && visRight >= baseline.f0 && visLeft <= baseline.f1) {
+      const n = rawFFT.length;
+      const mid = n >> 1;
+      const dcHalf = Math.max(3, Math.floor(n * 0.03));
+      const step = Math.max(1, Math.floor(n / 128));
+      const samples: number[] = [];
+      for (let i = 0; i < n; i += step) {
+        if (Math.abs(i - mid) < dcHalf) continue;
+        const v = rawFFT[i];
+        if (Number.isFinite(v) && v > -200) samples.push(v);
+      }
+      if (samples.length >= 8) {
+        samples.sort((a, b) => a - b);
+        const liveFloor = samples[Math.floor(samples.length * 0.25)];
+        const delta = liveFloor - baseline.medianFloorDb;
+        if (Math.abs(delta) > 10) {
+          reasons.push(`шум ${delta > 0 ? '+' : ''}${delta.toFixed(0)} дБ`);
+        }
+      }
+    }
+    return reasons;
+  }, [
+    baseline,
+    isBasebandAudio,
+    source.rtlAgc,
+    source.rtlGainDb,
+    source.rtlDirectSampling,
+    effectiveSampleRate,
+    activeCenterFreq,
+    viewOffset,
+    viewBandwidth,
+    playing,
+    rawFFT,
+  ]);
+
   const baselineOverlay = useMemo(
     () =>
-      graphSubtractBaseline && baseline && !isBasebandAudio
+      baseline && !isBasebandAudio && (graphSubtractBaseline || showBaselineCurve)
         ? {
             f0: baseline.f0,
             f1: baseline.f1,
             gainDb: baseline.gainDb,
             agc: baseline.agc,
             currentGainDb: source.rtlGainDb,
+            subtractActive: graphSubtractBaseline,
+            showCurve: showBaselineCurve,
+            levelsTenths: baseline.levelsTenths,
+            staleReason: baselineStaleReasons.length > 0 ? baselineStaleReasons[0] : undefined,
           }
         : null,
-    [graphSubtractBaseline, baseline, isBasebandAudio, source.rtlGainDb]
+    [
+      graphSubtractBaseline,
+      showBaselineCurve,
+      baseline,
+      isBasebandAudio,
+      source.rtlGainDb,
+      baselineStaleReasons,
+    ]
   );
 
   const computeSmartAutoRange = useCallback(() => {
@@ -2382,7 +2463,10 @@ export default function App() {
                   baseline={baseline}
                   onChangeBaseline={(next) => {
                     setBaseline(next);
-                    if (!next) setGraphSubtractBaseline(false);
+                    if (!next) {
+                      setGraphSubtractBaseline(false);
+                      setShowBaselineCurve(false);
+                    }
                   }}
                 />
               </AccordionSection>
@@ -2606,19 +2690,52 @@ export default function App() {
                   disabled={!baseline}
                   onClick={() => setGraphSubtractBaseline((v) => !v)}
                   title={
-                    baseline
-                      ? `Вычитать сохранённый слепок прямо на графике (${(baseline.f0 / 1e6).toFixed(2)}–${(baseline.f1 / 1e6).toFixed(2)} МГц, шум ${baseline.medianFloorDb.toFixed(1)} дБ)`
-                      : 'Сначала снимите слепок без антенны в разделе Top Signals'
+                    !baseline
+                      ? 'Сначала снимите слепок («Фон» или в разделе Top Signals)'
+                      : baselineStaleReasons.length > 0
+                        ? `⚠ Слепок может быть неактуален: ${baselineStaleReasons.join(' · ')}. Нажмите «Фон», чтобы обновить.\n(${(baseline.f0 / 1e6).toFixed(2)}–${(baseline.f1 / 1e6).toFixed(2)} МГц, шум ${baseline.medianFloorDb.toFixed(1)} дБ)`
+                        : `Вычитать сохранённый слепок прямо на графике (${(baseline.f0 / 1e6).toFixed(2)}–${(baseline.f1 / 1e6).toFixed(2)} МГц, шум ${baseline.medianFloorDb.toFixed(1)} дБ)`
                   }
                   className={`h-6 px-2 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1 rounded border transition-colors ${
                     !baseline
                       ? 'bg-[var(--sdr-button)] border-[var(--sdr-border)] opacity-45 cursor-not-allowed'
-                      : graphSubtractBaseline
-                        ? 'bg-emerald-600/25 border-emerald-400/70 text-emerald-200 font-semibold'
+                      : baselineStaleReasons.length > 0
+                        ? graphSubtractBaseline
+                          ? 'bg-amber-600/30 border-amber-400/80 text-amber-200 font-semibold'
+                          : 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-400/60 text-amber-300'
+                        : graphSubtractBaseline
+                          ? 'bg-emerald-600/25 border-emerald-400/70 text-emerald-200 font-semibold'
+                          : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] border-[var(--sdr-border)]'
+                  }`}
+                >
+                  {baseline && baselineStaleReasons.length > 0 && (
+                    <AlertTriangle className="w-3 h-3 shrink-0 text-amber-300" />
+                  )}
+                  <span>−Слепок</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!baseline}
+                  onClick={() => setShowBaselineCurve((v) => !v)}
+                  title={
+                    !baseline
+                      ? 'Нет сохранённого слепка для отображения'
+                      : baselineStaleReasons.length > 0
+                        ? `Показать/скрыть кривую слепка (⚠ ${baselineStaleReasons.join(' · ')})`
+                        : 'Показать/скрыть кривую сохранённого слепка пунктиром прямо на графике (видно, какие пики и шум запомнились)'
+                  }
+                  className={`h-6 px-1.5 whitespace-nowrap shrink-0 inline-flex items-center justify-center rounded border transition-colors ${
+                    !baseline
+                      ? 'bg-[var(--sdr-button)] border-[var(--sdr-border)] opacity-45 cursor-not-allowed'
+                      : showBaselineCurve
+                        ? baselineStaleReasons.length > 0
+                          ? 'bg-amber-600/30 border-amber-400/80 text-amber-200'
+                          : 'bg-emerald-600/25 border-emerald-400/70 text-emerald-200'
                         : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] border-[var(--sdr-border)]'
                   }`}
                 >
-                  −Слепок
+                  <Eye className="w-3.5 h-3.5 shrink-0" />
                 </button>
 
                 <button

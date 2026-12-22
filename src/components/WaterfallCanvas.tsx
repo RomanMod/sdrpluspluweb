@@ -63,6 +63,10 @@ interface WaterfallCanvasProps {
     gainDb: number;
     agc: boolean;
     currentGainDb: number;
+    subtractActive?: boolean;
+    showCurve?: boolean;
+    levelsTenths?: number[];
+    staleReason?: string;
   } | null;
   showAccuracyZones?: boolean;
   onChangePeakLevelDb?: (db: number) => void;
@@ -375,7 +379,7 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
     }
 
     // Decaying FFT Hold (stored in rawFFT bin space so zoom/pan preserves peak frequencies)
-    const baseActive = Boolean(baselineOverlay);
+    const baseActive = Boolean(baselineOverlay?.subtractActive);
     let holdZoomed: Float32Array | null = null;
     if (display.fftHold) {
       const meta = rawHoldMetaRef.current;
@@ -576,25 +580,28 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
     const fftMaxY = fftMinY + fftPlotH;
     const horizScale = dataWidth / viewBandwidth;
 
-    // Subtle unobtrusive coverage indicator when live baseline subtraction is active
+    // Subtle coverage indicator & optional saved baseline curve overlay
     if (baselineOverlay) {
-      const { f0, f1, gainDb, agc, currentGainDb } = baselineOverlay;
+      const { f0, f1, gainDb, agc, currentGainDb, subtractActive = true, showCurve = false, levelsTenths, staleReason } =
+        baselineOverlay;
       const gainMismatch = !agc && Math.abs(gainDb - currentGainDb) > 1.5;
+      const isStale = Boolean(staleReason) || gainMismatch;
+      const warnText = staleReason ?? (gainMismatch ? `Gain ${gainDb.toFixed(0)}≠${currentGainDb.toFixed(0)}` : '');
       if (f1 >= lowerFreq && f0 <= upperFreq) {
         const bx1 = Math.max(fftMinX, fftMinX + (f0 - lowerFreq) * horizScale);
         const bx2 = Math.min(fftMaxX, fftMinX + (f1 - lowerFreq) * horizScale);
         const bw = bx2 - bx1;
         if (bw >= 2) {
-          ctx.fillStyle = gainMismatch ? 'rgba(245, 158, 11, 0.04)' : 'rgba(16, 185, 129, 0.045)';
+          ctx.fillStyle = isStale ? 'rgba(245, 158, 11, 0.04)' : 'rgba(16, 185, 129, 0.045)';
           ctx.fillRect(bx1, fftMinY, bw, fftPlotH);
 
-          ctx.fillStyle = gainMismatch ? 'rgba(251, 191, 36, 0.28)' : 'rgba(52, 211, 153, 0.32)';
+          ctx.fillStyle = isStale ? 'rgba(251, 191, 36, 0.28)' : 'rgba(52, 211, 153, 0.32)';
           ctx.fillRect(bx1, fftMaxY - 2, bw, 2);
-          ctx.fillStyle = gainMismatch ? 'rgba(251, 191, 36, 0.18)' : 'rgba(52, 211, 153, 0.20)';
+          ctx.fillStyle = isStale ? 'rgba(251, 191, 36, 0.18)' : 'rgba(52, 211, 153, 0.20)';
           ctx.fillRect(bx1, fftMinY, bw, 1.5);
 
           ctx.save();
-          ctx.strokeStyle = gainMismatch ? 'rgba(251, 191, 36, 0.26)' : 'rgba(52, 211, 153, 0.28)';
+          ctx.strokeStyle = isStale ? 'rgba(251, 191, 36, 0.26)' : 'rgba(52, 211, 153, 0.28)';
           ctx.lineWidth = 1;
           ctx.setLineDash([3, 4]);
           if (f0 > lowerFreq && f0 < upperFreq) {
@@ -611,15 +618,56 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
           }
           ctx.restore();
 
+          if (showCurve && levelsTenths && levelsTenths.length >= 2) {
+            const bLen = levelsTenths.length;
+            const span = f1 - f0;
+            const vRangeBase = Math.max(1, fftMax - fftMin);
+            const yScaleBase = fftPlotH / vRangeBase;
+            ctx.save();
+            ctx.strokeStyle = isStale ? 'rgba(251, 191, 36, 0.85)' : 'rgba(52, 211, 153, 0.85)';
+            ctx.lineWidth = 1.25;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            let started = false;
+            const pxStart = Math.max(0, Math.floor(bx1 - fftMinX));
+            const pxEnd = Math.min(dataWidth - 1, Math.ceil(bx2 - fftMinX));
+            for (let px = pxStart; px <= pxEnd; px++) {
+              const f = lowerFreq + ((px + 0.5) / dataWidth) * viewBandwidth;
+              if (f < f0 || f > f1) continue;
+              const fNext = lowerFreq + ((px + 1.5) / dataWidth) * viewBandwidth;
+              const kA = Math.max(0, Math.min(bLen - 1, Math.floor(((f - f0) / span) * bLen)));
+              const kB = Math.max(kA, Math.min(bLen - 1, Math.floor(((Math.min(f1, fNext) - f0) / span) * bLen)));
+              let maxVal = -1000;
+              for (let k = kA; k <= kB; k++) {
+                const v = levelsTenths[k] / 10;
+                if (v > maxVal) maxVal = v;
+              }
+              if (maxVal <= -200) continue;
+              const y = Math.max(fftMinY, Math.min(fftMaxY, fftMaxY - (maxVal - fftMin) * yScaleBase));
+              if (!started) {
+                ctx.moveTo(fftMinX + px, y);
+                started = true;
+              } else {
+                ctx.lineTo(fftMinX + px, y);
+              }
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+
           if (bw > 56) {
             ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
             ctx.textAlign = 'left';
             ctx.textBaseline = 'bottom';
-            ctx.fillStyle = gainMismatch ? 'rgba(251, 191, 36, 0.62)' : 'rgba(110, 231, 183, 0.52)';
+            ctx.fillStyle = isStale ? 'rgba(251, 191, 36, 0.78)' : 'rgba(110, 231, 183, 0.68)';
+            const modePrefix =
+              subtractActive && showCurve ? '−слепок + кривая' : subtractActive ? '−слепок' : 'кривая слепка';
             const label =
-              bw > 175
-                ? `−слепок (${(f0 / 1e6).toFixed(2)}–${(f1 / 1e6).toFixed(2)} МГц${gainMismatch ? ` · Gain ${gainDb.toFixed(0)}≠${currentGainDb.toFixed(0)}` : ''})`
-                : '−слепок';
+              bw > 190
+                ? `${modePrefix} (${(f0 / 1e6).toFixed(2)}–${(f1 / 1e6).toFixed(2)} МГц${warnText ? ` · ⚠ ${warnText}` : ''})`
+                : warnText
+                  ? `⚠ ${modePrefix}`
+                  : modePrefix;
             ctx.fillText(label, bx1 + 6, fftMaxY - 5, Math.max(20, bw - 12));
           }
         }

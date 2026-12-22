@@ -616,6 +616,7 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
           sampleRate,
           medianFloorDb: rawMedianFloor,
           levelsTenths,
+          source: 'sweep',
         };
         updateBaseline(savedBase);
         setSubtractBaseline(true);
@@ -1078,16 +1079,24 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
         {baseline ? (
           <div className="text-[var(--sdr-text-disabled)] leading-tight space-y-0.5">
             <div>
-              Слепок: {(baseline.f0 / 1e6).toFixed(2)}–{(baseline.f1 / 1e6).toFixed(2)} МГц ·{' '}
+              {baseline.source === 'screen' ? 'Слепок (Фон экрана)' : 'Слепок (скан)'}:{' '}
+              {(baseline.f0 / 1e6).toFixed(2)}–{(baseline.f1 / 1e6).toFixed(2)} МГц ·{' '}
               {baseline.agc ? 'AGC' : `${baseline.gainDb.toFixed(0)} дБ`} · шум{' '}
-              {baseline.medianFloorDb.toFixed(0)} дБ ({new Date(baseline.t).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})
+              {baseline.medianFloorDb.toFixed(0)} дБ (
+              {new Date(baseline.t).toLocaleString('ru-RU', {
+                day: '2-digit',
+                month: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+              )
             </div>
             {(Math.abs(baseline.gainDb - source.rtlGainDb) > 1.5 ||
               baseline.ds !== source.rtlDirectSampling ||
-              settings.startFreq < baseline.f0 - 1000 ||
-              settings.stopFreq > baseline.f1 + 1000) && (
+              (baseline.source !== 'screen' &&
+                (settings.startFreq < baseline.f0 - 1000 || settings.stopFreq > baseline.f1 + 1000))) && (
               <div className="text-amber-300">
-                ⚠ Gain/DS или диапазон отличаются от слепка — снимите слепок заново при тех же настройках.
+                ⚠ Gain/DS{baseline.source !== 'screen' ? ' или диапазон' : ''} отличаются от слепка — снимите слепок заново при тех же настройках.
               </div>
             )}
           </div>
@@ -1110,14 +1119,14 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
           {baseline && (
             <label
               className="flex items-center gap-1 cursor-pointer whitespace-nowrap text-[11px]"
-              title="Вычитать сохранённый слепок внутренних помех при сканировании с антенной"
+              title="Вычитать слепок только при запуске «Сканировать эфир». Для живого графика используйте кнопку «−Слепок» сверху."
             >
               <input
                 type="checkbox"
                 checked={subtractBaseline}
                 onChange={(e) => setSubtractBaseline(e.target.checked)}
               />
-              <span>Вычитать</span>
+              <span>В скане</span>
             </label>
           )}
         </div>

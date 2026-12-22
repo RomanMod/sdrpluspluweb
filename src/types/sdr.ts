@@ -302,5 +302,6 @@ export interface BandBaseline {
   sampleRate: number;
   medianFloorDb: number;
   levelsTenths: number[];
+  source?: 'screen' | 'sweep';
 }
 
