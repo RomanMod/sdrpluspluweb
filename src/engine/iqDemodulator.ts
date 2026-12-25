@@ -19,6 +19,8 @@ class IqAudioDemodulator {
   private deemphState = 0;
   private dcAvg = 0;
   private agcGain = 1.0;
+  private lpI = 0;
+  private lpQ = 0;
 
   // Performance / underrun telemetry
   private active = false;
@@ -40,7 +42,11 @@ class IqAudioDemodulator {
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.ctx = new AudioCtx({ sampleRate: 48000 });
+      try {
+        this.ctx = new AudioCtx({ sampleRate: 48000 });
+      } catch {
+        this.ctx = new AudioCtx();
+      }
       this.gainNode = this.ctx.createGain();
       this.gainNode.gain.value = 0;
 
@@ -81,6 +87,13 @@ class IqAudioDemodulator {
     }
     this.available = 0;
     this.readPtr = this.writePtr;
+    this.lpI = 0;
+    this.lpQ = 0;
+    this.prevI = 0;
+    this.prevQ = 0;
+    this.deemphState = 0;
+    this.dcAvg = 0;
+    this.agcGain = 1.0;
   }
 
   public setVolume(muted: boolean, volume: number): void {
@@ -92,7 +105,8 @@ class IqAudioDemodulator {
       this.readPtr = this.writePtr;
     }
     if (!this.gainNode || !this.ctx) return;
-    const g = muted ? 0 : Math.pow(volume, 1.5) * 0.65;
+    const clampedVol = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 0;
+    const g = muted ? 0 : Math.pow(clampedVol, 1.5) * 0.65;
     this.gainNode.gain.setTargetAtTime(g, this.ctx.currentTime, 0.02);
   }
 
@@ -106,7 +120,7 @@ class IqAudioDemodulator {
     squelchLevelDb: number,
     vfoSnrLevelDb: number
   ): void {
-    if (!this.ctx || !this.gainNode) return;
+    if (!this.ctx || !this.gainNode || !Number.isFinite(sampleRate) || sampleRate <= 0) return;
     if (squelchEnabled && vfoSnrLevelDb < squelchLevelDb) {
       this.squelchMuted = true;
       return;
@@ -115,6 +129,7 @@ class IqAudioDemodulator {
     this.hasFedAudio = true;
 
     const audioRate = this.ctx.sampleRate;
+    if (!Number.isFinite(audioRate) || audioRate <= 0) return;
     // Stage 1: decimate down to ~192 kHz for WFM or ~48 kHz for narrow modes
     const intermediateRate = mode === 'WFM' ? 192000 : audioRate;
     const decim1 = Math.max(1, Math.round(sampleRate / intermediateRate));
@@ -124,10 +139,10 @@ class IqAudioDemodulator {
     const phaseInc = (-2 * Math.PI * vfoOffsetHz) / sampleRate;
     // Simple 1-pole LPF alpha tuned to VFO bandwidth
     const cutoff = Math.max(400, Math.min(intermediateRate * 0.45, bandwidthHz * 0.5));
-    const lpfAlpha = Math.min(1, (2 * Math.PI * cutoff) / sampleRate);
+    const lpfAlpha = Math.max(0.0001, Math.min(1, (2 * Math.PI * cutoff) / sampleRate));
 
-    let lpI = 0;
-    let lpQ = 0;
+    let lpI = Number.isFinite(this.lpI) ? this.lpI : 0;
+    let lpQ = Number.isFinite(this.lpQ) ? this.lpQ : 0;
     let count1 = 0;
     let count2 = 0;
     let accAudio = 0;
@@ -188,11 +203,13 @@ class IqAudioDemodulator {
       const finalSample = Math.max(-0.95, Math.min(0.95, outSample * this.agcGain));
 
       if (this.available < this.ring.length - 1) {
-        this.ring[this.writePtr] = finalSample;
+        this.ring[this.writePtr] = Number.isFinite(finalSample) ? finalSample : 0;
         this.writePtr = (this.writePtr + 1) % this.ring.length;
         this.available++;
       }
     }
+    this.lpI = lpI;
+    this.lpQ = lpQ;
   }
 }
 

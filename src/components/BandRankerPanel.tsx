@@ -317,8 +317,9 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
     ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 1.25;
     ctx.beginPath();
+    const denom = Math.max(1, plotData.length - 1);
     plotData.forEach((v, i) => {
-      const x = (i / (plotData.length - 1)) * w;
+      const x = (i / denom) * w;
       const y = h - ((Math.max(minV, Math.min(maxV, v)) - minV) / (maxV - minV)) * h;
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
@@ -924,9 +925,10 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
             step={0.5}
             disabled={running}
             value={Number((settings.startFreq / 1e6).toFixed(4))}
-            onChange={(e) =>
-              onChangeSettings({ ...settings, startFreq: Math.max(0, Number(e.target.value) * 1e6) })
-            }
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (Number.isFinite(v)) onChangeSettings({ ...settings, startFreq: Math.max(0, v * 1e6) });
+            }}
             className="w-full bg-[var(--sdr-frame-bg)] border border-[var(--sdr-border)] rounded px-1.5 py-0.5 text-xs font-mono"
           />
         </div>
@@ -937,9 +939,10 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
             step={0.5}
             disabled={running}
             value={Number((settings.stopFreq / 1e6).toFixed(4))}
-            onChange={(e) =>
-              onChangeSettings({ ...settings, stopFreq: Math.max(0, Number(e.target.value) * 1e6) })
-            }
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (Number.isFinite(v)) onChangeSettings({ ...settings, stopFreq: Math.max(0, v * 1e6) });
+            }}
             className="w-full bg-[var(--sdr-frame-bg)] border border-[var(--sdr-border)] rounded px-1.5 py-0.5 text-xs font-mono"
           />
         </div>
@@ -969,9 +972,12 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
             max={50}
             disabled={running}
             value={settings.topN}
-            onChange={(e) =>
-              onChangeSettings({ ...settings, topN: Math.max(1, Math.min(50, Number(e.target.value))) })
-            }
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (Number.isFinite(v)) {
+                onChangeSettings({ ...settings, topN: Math.max(1, Math.min(50, Math.round(v))) });
+              }
+            }}
             className="w-full bg-[var(--sdr-frame-bg)] border border-[var(--sdr-border)] rounded px-1.5 py-0.5 text-xs font-mono"
           />
         </div>
@@ -983,7 +989,12 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
             max={30}
             disabled={running}
             value={settings.minSnrDb}
-            onChange={(e) => onChangeSettings({ ...settings, minSnrDb: Number(e.target.value) })}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (Number.isFinite(v)) {
+                onChangeSettings({ ...settings, minSnrDb: Math.max(0, Math.min(30, v)) });
+              }
+            }}
             className="w-full bg-[var(--sdr-frame-bg)] border border-[var(--sdr-border)] rounded px-1.5 py-0.5 text-xs font-mono"
           />
         </div>
@@ -1090,12 +1101,15 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
               })}
               )
             </div>
-            {(Math.abs(baseline.gainDb - source.rtlGainDb) > 1.5 ||
+            {(baseline.agc !== source.rtlAgc ||
+              source.rtlAgc ||
+              Math.abs(baseline.gainDb - source.rtlGainDb) > 1.5 ||
               baseline.ds !== source.rtlDirectSampling ||
+              (baseline.sampleRate > 0 && Math.abs(baseline.sampleRate - sampleRate) > 1000) ||
               settings.startFreq < baseline.f0 - 1000 ||
               settings.stopFreq > baseline.f1 + 1000) && (
               <div className="text-amber-300">
-                ⚠ Gain/DS или диапазон отличаются от слепка — снимите слепок заново при тех же настройках.
+                ⚠ Gain/AGC/DS, SR или диапазон отличаются от слепка — снимите слепок заново при тех же настройках.
               </div>
             )}
           </div>
@@ -1162,9 +1176,10 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
           type="button"
           title="Save Preset"
           onClick={() => {
-            const n = presetName.trim() || `Preset ${Object.keys(presets).length + 1}`;
-            onSavePreset(n, settings);
-            setSelectedPreset(n);
+            const raw = presetName.trim() || `Preset ${Object.keys(presets).length + 1}`;
+            if (raw === '__proto__' || raw === 'constructor' || raw === 'prototype') return;
+            onSavePreset(raw, settings);
+            setSelectedPreset(raw);
           }}
           className="p-1 rounded bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] border border-[var(--sdr-border)]"
         >
@@ -1283,10 +1298,15 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
                 return `  #${i + 1} ${(r.freq / 1e6).toFixed(4)} MHz : ${r.level.toFixed(1)} dB (SNR +${r.snr.toFixed(1)}${bd !== undefined ? `, +Слеп ${bd >= 0 ? '+' : ''}${bd.toFixed(1)} dB` : ''})`;
               }),
             ];
-            void navigator.clipboard.writeText(lines.join('\n')).then(() => {
-              setCopiedReport(true);
-              window.setTimeout(() => setCopiedReport(false), 1600);
-            });
+            void navigator.clipboard
+              .writeText(lines.join('\n'))
+              .then(() => {
+                setCopiedReport(true);
+                window.setTimeout(() => setCopiedReport(false), 1600);
+              })
+              .catch(() => {
+                // Ignore if clipboard access is blocked
+              });
           }}
           title="Скопировать отчёт сканирования в буфер обмена"
           className="px-1.5 py-1 text-[10px] text-[var(--sdr-text-disabled)] hover:text-white flex items-center gap-0.5"
@@ -1438,7 +1458,12 @@ export const BandRankerPanel: React.FC<BandRankerPanelProps> = ({
                   min={1}
                   max={Math.max(1, history.length - 1)}
                   value={cmpBack}
-                  onChange={(e) => setCmpBack(Math.max(1, Number(e.target.value)))}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v)) {
+                      setCmpBack(Math.max(1, Math.min(Math.max(1, history.length - 1), Math.round(v))));
+                    }
+                  }}
                   className="w-12 bg-[var(--sdr-frame-bg)] border border-[var(--sdr-border)] rounded px-1 py-0.5 font-mono"
                 />
               </div>

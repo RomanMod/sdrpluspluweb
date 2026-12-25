@@ -73,11 +73,17 @@ import {
   type TuningMode,
 } from './types/sdr';
 
-function loadLS<T>(key: string, fallback: T): T {
+function isSafeKey(key: string): boolean {
+  return key.length > 0 && key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
+}
+
+function loadLS<T extends object>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
-    return { ...fallback, ...JSON.parse(raw) };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fallback;
+    return { ...fallback, ...(parsed as Partial<T>) };
   } catch {
     return fallback;
   }
@@ -92,16 +98,24 @@ function loadLSRaw<T>(key: string, fallback: T): T {
   }
 }
 
+const MAX_WAV_FRAMES = 30_000_000;
+
 function parseWavPcm(buffer: ArrayBuffer): { samples: Float32Array; sampleRate: number } | null {
   const view = new DataView(buffer);
   if (buffer.byteLength < 44) return null;
   const riff = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
-  if (riff !== 'RIFF') return null;
-  const sampleRate = view.getUint32(24, true);
+  const wave = String.fromCharCode(view.getUint8(8), view.getUint8(9), view.getUint8(10), view.getUint8(11));
+  if (riff !== 'RIFF' || wave !== 'WAVE') return null;
   const channels = view.getUint16(22, true);
+  const sampleRate = view.getUint32(24, true);
   const bits = view.getUint16(34, true);
+  if (channels < 1 || channels > 16 || (bits !== 8 && bits !== 16 && bits !== 32)) return null;
+  const bytesPerSample = bits / 8;
+  const frameSize = bytesPerSample * channels;
+  if (frameSize <= 0) return null;
+
   let offset = 12;
-  while (offset + 8 < buffer.byteLength) {
+  while (offset + 8 <= buffer.byteLength) {
     const id = String.fromCharCode(
       view.getUint8(offset),
       view.getUint8(offset + 1),
@@ -109,22 +123,27 @@ function parseWavPcm(buffer: ArrayBuffer): { samples: Float32Array; sampleRate: 
       view.getUint8(offset + 3)
     );
     const sz = view.getUint32(offset + 4, true);
+    const start = offset + 8;
+    const avail = Math.max(0, buffer.byteLength - start);
     if (id === 'data') {
-      const start = offset + 8;
-      const bytesPerSample = Math.max(1, bits / 8);
-      const totalFrames = Math.floor(Math.min(sz, buffer.byteLength - start) / (bytesPerSample * channels));
+      const byteLen = Math.min(sz, avail);
+      const totalFrames = Math.min(MAX_WAV_FRAMES, Math.floor(byteLen / frameSize));
+      if (totalFrames <= 0) return null;
       const out = new Float32Array(Math.max(2048, totalFrames));
       for (let i = 0; i < totalFrames; i++) {
-        const pos = start + i * bytesPerSample * channels;
+        const pos = start + i * frameSize;
+        if (pos + bytesPerSample > buffer.byteLength) break;
         let v = 0;
         if (bits === 16) v = view.getInt16(pos, true) / 32768;
         else if (bits === 8) v = (view.getUint8(pos) - 128) / 128;
         else if (bits === 32) v = view.getFloat32(pos, true);
-        out[i] = v;
+        out[i] = Number.isFinite(v) ? v : 0;
       }
-      return { samples: out, sampleRate: sampleRate || 48000 };
+      return { samples: out, sampleRate: sampleRate > 0 ? sampleRate : 48000 };
     }
-    offset += 8 + sz;
+    const nextStep = 8 + sz + (sz & 1);
+    if (nextStep <= 0 || start + sz > buffer.byteLength) break;
+    offset += nextStep;
   }
   return null;
 }
@@ -292,12 +311,18 @@ export default function App() {
     })
   );
 
-  const [bookmarkLists, setBookmarkLists] = useState<Record<string, BookmarkList>>(() =>
-    loadLSRaw('sdrpp_bookmarks', {
+  const [bookmarkLists, setBookmarkLists] = useState<Record<string, BookmarkList>>(() => {
+    const loaded = loadLSRaw<Record<string, BookmarkList>>('sdrpp_bookmarks', {
       General: { showOnWaterfall: true, bookmarks: DEFAULT_BOOKMARKS },
-    })
+    });
+    if (!loaded || typeof loaded !== 'object' || Array.isArray(loaded) || Object.keys(loaded).length === 0) {
+      return { General: { showOnWaterfall: true, bookmarks: DEFAULT_BOOKMARKS } };
+    }
+    return loaded;
+  });
+  const [selectedBmList, setSelectedBmList] = useState(() =>
+    bookmarkLists.General ? 'General' : Object.keys(bookmarkLists)[0] ?? 'General'
   );
-  const [selectedBmList, setSelectedBmList] = useState('General');
   const [bookmarkDispMode, setBookmarkDispMode] = useState<BookmarkDispMode>('Top');
 
   const [bandRankerCfg, setBandRankerCfg] = useState<BandRankerSettings>(() =>
@@ -415,6 +440,7 @@ export default function App() {
   // Optional WAV / Mic / Live IQ refs
   const wavSamplesRef = useRef<{ samples: Float32Array; sampleRate: number; cursor: number } | null>(null);
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
+  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const sidebarDragRef = useRef<{ startX: number; initW: number } | null>(null);
   const panHoldRef = useRef<{ timeoutId: number | null; intervalId: number | null }>({
@@ -493,20 +519,24 @@ export default function App() {
 
   // Persist key user preferences in localStorage
   useEffect(() => {
-    localStorage.setItem('sdrpp_center_freq', JSON.stringify(centerFreq));
-    localStorage.setItem('sdrpp_vfo_offset', JSON.stringify(vfoOffset));
-    localStorage.setItem('sdrpp_source', JSON.stringify(source));
-    localStorage.setItem('sdrpp_radio', JSON.stringify(radio));
-    localStorage.setItem('sdrpp_display', JSON.stringify(display));
-    localStorage.setItem('sdrpp_theme', JSON.stringify(themeName));
-    localStorage.setItem('sdrpp_vfo_color', JSON.stringify(vfoColor));
-    localStorage.setItem('sdrpp_bandplan', JSON.stringify(bandPlanCfg));
-    localStorage.setItem('sdrpp_bookmarks', JSON.stringify(bookmarkLists));
-    localStorage.setItem('sdrpp_band_ranker', JSON.stringify(bandRankerCfg));
-    localStorage.setItem('sdrpp_ranker_history', JSON.stringify(rankerHistory));
-    localStorage.setItem('sdrpp_ranker_presets', JSON.stringify(rankerPresets));
-    localStorage.setItem('sdrpp_grid_step', JSON.stringify(gridStepHz));
-    localStorage.setItem('sdrpp_auto_grid_speed_khz', JSON.stringify(autoGridSpeedKhz));
+    try {
+      localStorage.setItem('sdrpp_center_freq', JSON.stringify(centerFreq));
+      localStorage.setItem('sdrpp_vfo_offset', JSON.stringify(vfoOffset));
+      localStorage.setItem('sdrpp_source', JSON.stringify(source));
+      localStorage.setItem('sdrpp_radio', JSON.stringify(radio));
+      localStorage.setItem('sdrpp_display', JSON.stringify(display));
+      localStorage.setItem('sdrpp_theme', JSON.stringify(themeName));
+      localStorage.setItem('sdrpp_vfo_color', JSON.stringify(vfoColor));
+      localStorage.setItem('sdrpp_bandplan', JSON.stringify(bandPlanCfg));
+      localStorage.setItem('sdrpp_bookmarks', JSON.stringify(bookmarkLists));
+      localStorage.setItem('sdrpp_band_ranker', JSON.stringify(bandRankerCfg));
+      localStorage.setItem('sdrpp_ranker_history', JSON.stringify(rankerHistory));
+      localStorage.setItem('sdrpp_ranker_presets', JSON.stringify(rankerPresets));
+      localStorage.setItem('sdrpp_grid_step', JSON.stringify(gridStepHz));
+      localStorage.setItem('sdrpp_auto_grid_speed_khz', JSON.stringify(autoGridSpeedKhz));
+    } catch {
+      // Ignore storage quota or private-mode errors
+    }
   }, [
     centerFreq,
     vfoOffset,
@@ -1066,6 +1096,14 @@ export default function App() {
       void rtlUsbDriver.disconnect();
       rtlTcpClient.disconnect();
       iqDemodulator.stop();
+      try {
+        micSourceRef.current?.disconnect();
+        micAnalyserRef.current?.disconnect();
+      } catch {
+        // ignore
+      }
+      micSourceRef.current = null;
+      micAnalyserRef.current = null;
       micStreamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
@@ -1460,13 +1498,20 @@ export default function App() {
   };
 
   const handleLoadWav = async (file: File) => {
-    const ab = await file.arrayBuffer();
-    const parsed = parseWavPcm(ab);
-    if (parsed) {
-      wavSamplesRef.current = { ...parsed, cursor: 0 };
-      setSource((prev) => ({ ...prev, sourceType: 'File Source (WAV)', wavFileName: file.name }));
-      setZoomSlider(1.0);
-      setViewOffset(0);
+    try {
+      const ab = await file.arrayBuffer();
+      const parsed = parseWavPcm(ab);
+      if (parsed) {
+        setUsbError(null);
+        wavSamplesRef.current = { ...parsed, cursor: 0 };
+        setSource((prev) => ({ ...prev, sourceType: 'File Source (WAV)', wavFileName: file.name }));
+        setZoomSlider(1.0);
+        setViewOffset(0);
+      } else {
+        setUsbError('Неподдерживаемый или повреждённый WAV файл (поддерживаются PCM 8/16/32-bit).');
+      }
+    } catch {
+      setUsbError('Не удалось прочитать выбранный WAV файл.');
     }
   };
 
@@ -1484,6 +1529,12 @@ export default function App() {
       } catch {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       }
+      try {
+        micSourceRef.current?.disconnect();
+        micAnalyserRef.current?.disconnect();
+      } catch {
+        // ignore
+      }
       micStreamRef.current?.getTracks().forEach((t) => t.stop());
       micStreamRef.current = stream;
       const ctx = audioEngine.ensureContext();
@@ -1497,6 +1548,7 @@ export default function App() {
       analyser.minDecibels = -120;
       analyser.maxDecibels = 0;
       src.connect(analyser);
+      micSourceRef.current = src;
       micAnalyserRef.current = analyser;
       setMicSampleRate(ctx.sampleRate || 48000);
       setMicConnected(true);
@@ -1677,7 +1729,10 @@ export default function App() {
     if (
       rawFFT.length !== acc.sum.length ||
       Math.abs(activeCenterFreq - acc.center) > 500 ||
-      effectiveSampleRate !== acc.sr
+      effectiveSampleRate !== acc.sr ||
+      Math.abs(source.rtlGainDb - acc.gainDb) > 0.05 ||
+      source.rtlAgc !== acc.agc ||
+      source.rtlDirectSampling !== acc.ds
     ) {
       screenBaseAccumRef.current = createScreenBaseAccum(rawFFT.length);
       setScreenBasePct(0);
@@ -2448,14 +2503,18 @@ export default function App() {
                   onChangeSettings={setBandRankerCfg}
                   onAddRun={(run) => setRankerHistory((h) => [...h, run].slice(-300))}
                   onClearHistory={() => setRankerHistory([])}
-                  onSavePreset={(name, st) => setRankerPresets((p) => ({ ...p, [name]: st }))}
-                  onDeletePreset={(name) =>
+                  onSavePreset={(name, st) => {
+                    if (!isSafeKey(name)) return;
+                    setRankerPresets((p) => ({ ...p, [name]: st }));
+                  }}
+                  onDeletePreset={(name) => {
+                    if (!isSafeKey(name)) return;
                     setRankerPresets((p) => {
                       const next = { ...p };
                       delete next[name];
                       return next;
-                    })
-                  }
+                    });
+                  }}
                   onSetRtlGain={(g) => setSource((s) => ({ ...s, rtlAgc: false, rtlGainDb: g }))}
                   onSetRtlDS={(ds) => setSource((s) => ({ ...s, rtlDirectSampling: ds }))}
                   onTuneFreq={tuneVfo}
@@ -2487,27 +2546,36 @@ export default function App() {
                   currentMode={radio.mode}
                   onSelectList={setSelectedBmList}
                   onChangeDispMode={setBookmarkDispMode}
-                  onAddBookmark={(name, bm) =>
-                    setBookmarkLists((prev) => ({
-                      ...prev,
-                      [selectedBmList]: {
-                        ...prev[selectedBmList],
-                        bookmarks: { ...prev[selectedBmList].bookmarks, [name]: bm },
-                      },
-                    }))
-                  }
-                  onDeleteBookmark={(name) =>
+                  onAddBookmark={(name, bm) => {
+                    if (!isSafeKey(name) || !isSafeKey(selectedBmList)) return;
                     setBookmarkLists((prev) => {
-                      const copy = { ...prev[selectedBmList].bookmarks };
+                      const list = prev[selectedBmList];
+                      if (!list) return prev;
+                      return {
+                        ...prev,
+                        [selectedBmList]: {
+                          ...list,
+                          bookmarks: { ...list.bookmarks, [name]: bm },
+                        },
+                      };
+                    });
+                  }}
+                  onDeleteBookmark={(name) => {
+                    if (!isSafeKey(name) || !isSafeKey(selectedBmList)) return;
+                    setBookmarkLists((prev) => {
+                      const list = prev[selectedBmList];
+                      if (!list) return prev;
+                      const copy = { ...list.bookmarks };
                       delete copy[name];
                       return {
                         ...prev,
-                        [selectedBmList]: { ...prev[selectedBmList], bookmarks: copy },
+                        [selectedBmList]: { ...list, bookmarks: copy },
                       };
-                    })
-                  }
+                    });
+                  }}
                   onApplyBookmark={handleApplyBookmark}
                   onCreateList={(name) => {
+                    if (!isSafeKey(name)) return;
                     setBookmarkLists((prev) => ({
                       ...prev,
                       [name]: { showOnWaterfall: true, bookmarks: {} },

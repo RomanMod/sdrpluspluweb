@@ -307,9 +307,12 @@ export function computeRealAudioFFT(
   windowType: 'Rectangular' | 'Blackman' | 'Nuttall',
   outBinsDb: Float32Array
 ): void {
+  const len = samples.length;
+  if (len === 0 || fftSize < 2 || (fftSize & (fftSize - 1)) !== 0 || outBinsDb.length < fftSize) {
+    return;
+  }
   const re = new Float32Array(fftSize);
   const im = new Float32Array(fftSize);
-  const len = samples.length;
 
   for (let i = 0; i < fftSize; i++) {
     const idx = (offset + i) % len;
@@ -397,7 +400,9 @@ export function computeComplexIQFFT(
   iqImbalance = false
 ): void {
   const nPairs = iqBytes.length >> 1;
-  if (nPairs < fftSize) return;
+  if (fftSize < 2 || (fftSize & (fftSize - 1)) !== 0 || nPairs < fftSize || outBinsDb.length < fftSize) {
+    return;
+  }
 
   const re = new Float32Array(fftSize);
   const im = new Float32Array(fftSize);
@@ -580,7 +585,7 @@ export function findPeaksInSpectrum(
     let sum = 0;
     let cnt = 0;
     for (let i = s; i < e; i++) {
-      if (lv[i] > -500) {
+      if (Number.isFinite(lv[i]) && lv[i] > -500) {
         sum += lv[i];
         cnt++;
       }
@@ -593,7 +598,7 @@ export function findPeaksInSpectrum(
     let sum2 = 0;
     let cnt2 = 0;
     for (let i = s; i < e; i++) {
-      if (lv[i] > -500 && lv[i] <= mean) {
+      if (Number.isFinite(lv[i]) && lv[i] > -500 && lv[i] <= mean) {
         sum2 += lv[i];
         cnt2++;
       }
@@ -675,7 +680,7 @@ export function formatFreqCompact(freqHz: number, spanHz?: number): string {
 }
 
 export function formatPeriodFromHz(freqHz: number): string {
-  if (freqHz <= 0) return '—';
+  if (!Number.isFinite(freqHz) || freqHz <= 0) return '—';
   const periodSec = 1 / freqHz;
   if (periodSec >= 1) return `${periodSec.toFixed(3)} s`;
   if (periodSec >= 1e-3) return `${(periodSec * 1e3).toFixed(2)} ms`;

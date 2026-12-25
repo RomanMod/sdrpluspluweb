@@ -30,8 +30,10 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.HashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 @CapacitorPlugin(name = "RtlUsb")
 public class RtlUsbBridgePlugin extends Plugin {
@@ -40,18 +42,24 @@ public class RtlUsbBridgePlugin extends Plugin {
     private static final int PID_RTL2838 = 0x2838;
     private static final int PID_RTL2832 = 0x2832;
     private static final int BULK_BUF_SIZE = 32768;
+    private static final int MAX_CONTROL_PAYLOAD = 4096;
+    private static final int WS_ACCEPT_TIMEOUT_MS = 10000;
+    private static final int WS_HANDSHAKE_TIMEOUT_MS = 5000;
+    private static final Pattern WS_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9+/=]{1,64}$");
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final Object usbLock = new Object();
-    private UsbDevice activeDevice;
-    private UsbInterface activeInterface;
-    private UsbEndpoint bulkInEndpoint;
-    private UsbDeviceConnection activeConnection;
+    private volatile UsbDevice activeDevice;
+    private volatile UsbInterface activeInterface;
+    private volatile UsbEndpoint bulkInEndpoint;
+    private volatile UsbDeviceConnection activeConnection;
 
     private final AtomicBoolean streamRunning = new AtomicBoolean(false);
-    private ServerSocket wsServerSocket;
-    private Socket wsClientSocket;
+    private volatile ServerSocket wsServerSocket;
+    private volatile Socket wsClientSocket;
     private Thread streamThread;
     private BroadcastReceiver permissionReceiver;
+    private PluginCall pendingPermissionCall;
 
     private boolean isSupportedRtl(UsbDevice dev) {
         if (dev == null) return false;
@@ -140,7 +148,8 @@ public class RtlUsbBridgePlugin extends Plugin {
             return;
         }
 
-        unregisterPermissionReceiver();
+        unregisterPermissionReceiver(true);
+        pendingPermissionCall = call;
         Intent permIntent = new Intent(ACTION_USB_PERMISSION);
         permIntent.setPackage(getContext().getPackageName());
         int piFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0;
@@ -150,16 +159,19 @@ public class RtlUsbBridgePlugin extends Plugin {
             @Override
             public void onReceive(Context context, Intent intent) {
                 if (!ACTION_USB_PERMISSION.equals(intent.getAction())) return;
-                unregisterPermissionReceiver();
+                PluginCall activeCall = pendingPermissionCall;
+                pendingPermissionCall = null;
+                unregisterPermissionReceiver(false);
+                if (activeCall == null) return;
                 boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
                 UsbDevice extraDev = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                         ? intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice.class)
                         : intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                 UsbDevice target = extraDev != null ? extraDev : dev;
                 if (granted) {
-                    finishOpenDevice(mgr, target, call);
+                    finishOpenDevice(mgr, target, activeCall);
                 } else {
-                    call.reject("Доступ к USB устройству отклонён пользователем.");
+                    activeCall.reject("Доступ к USB устройству отклонён пользователем.");
                 }
             }
         };
@@ -173,13 +185,18 @@ public class RtlUsbBridgePlugin extends Plugin {
         mgr.requestPermission(dev, pi);
     }
 
-    private void unregisterPermissionReceiver() {
+    private void unregisterPermissionReceiver(boolean rejectPending) {
         if (permissionReceiver != null) {
             try {
                 getContext().unregisterReceiver(permissionReceiver);
             } catch (Exception ignored) {
             }
             permissionReceiver = null;
+        }
+        if (rejectPending && pendingPermissionCall != null) {
+            PluginCall stale = pendingPermissionCall;
+            pendingPermissionCall = null;
+            stale.reject("Запрос разрешения USB отменён.");
         }
     }
 
@@ -274,13 +291,29 @@ public class RtlUsbBridgePlugin extends Plugin {
     public void controlTransferOut(PluginCall call) {
         String reqTypeStr = call.getString("requestType", "vendor");
         String recipientStr = call.getString("recipient", "device");
-        int request = call.getInt("request", 0);
-        int value = call.getInt("value", 0);
-        int index = call.getInt("index", 0);
+        int request = call.getInt("request", 0) & 0xff;
+        int value = call.getInt("value", 0) & 0xffff;
+        int index = call.getInt("index", 0) & 0xffff;
         String b64 = call.getString("data", "");
-        byte[] payload = (b64 != null && !b64.isEmpty())
-                ? Base64.decode(b64, Base64.DEFAULT)
-                : new byte[0];
+        byte[] payload;
+        if (b64 != null && !b64.isEmpty()) {
+            if (b64.length() > MAX_CONTROL_PAYLOAD * 2) {
+                call.reject("Слишком большой payload для USB controlTransferOut.");
+                return;
+            }
+            try {
+                payload = Base64.decode(b64, Base64.DEFAULT);
+            } catch (IllegalArgumentException e) {
+                call.reject("Некорректные данные Base64 для USB controlTransferOut.");
+                return;
+            }
+            if (payload.length > MAX_CONTROL_PAYLOAD) {
+                call.reject("Превышен максимальный размер payload для USB controlTransferOut.");
+                return;
+            }
+        } else {
+            payload = new byte[0];
+        }
 
         int bmReqType = buildRequestType(false, reqTypeStr, recipientStr);
         int rc;
@@ -301,10 +334,10 @@ public class RtlUsbBridgePlugin extends Plugin {
     public void controlTransferIn(PluginCall call) {
         String reqTypeStr = call.getString("requestType", "vendor");
         String recipientStr = call.getString("recipient", "device");
-        int request = call.getInt("request", 0);
-        int value = call.getInt("value", 0);
-        int index = call.getInt("index", 0);
-        int length = Math.max(0, Math.min(4096, call.getInt("length", 1)));
+        int request = call.getInt("request", 0) & 0xff;
+        int value = call.getInt("value", 0) & 0xffff;
+        int index = call.getInt("index", 0) & 0xffff;
+        int length = Math.max(0, Math.min(MAX_CONTROL_PAYLOAD, call.getInt("length", 1)));
 
         byte[] buf = new byte[length];
         int bmReqType = buildRequestType(true, reqTypeStr, recipientStr);
@@ -334,6 +367,33 @@ public class RtlUsbBridgePlugin extends Plugin {
         call.resolve();
     }
 
+    private static String generateSessionToken() {
+        byte[] bytes = new byte[16];
+        SECURE_RANDOM.nextBytes(bytes);
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(String.format("%02x", b & 0xff));
+        }
+        return sb.toString();
+    }
+
+    private static String extractQueryToken(String requestLine) {
+        if (requestLine == null) return null;
+        String[] parts = requestLine.split(" ");
+        if (parts.length < 2 || !"GET".equals(parts[0])) return null;
+        String target = parts[1];
+        int qIdx = target.indexOf('?');
+        if (qIdx < 0 || qIdx >= target.length() - 1) return null;
+        String query = target.substring(qIdx + 1);
+        for (String pair : query.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0 && "token".equals(pair.substring(0, eq))) {
+                return pair.substring(eq + 1);
+            }
+        }
+        return null;
+    }
+
     @PluginMethod
     public void startStream(PluginCall call) {
         synchronized (usbLock) {
@@ -344,18 +404,20 @@ public class RtlUsbBridgePlugin extends Plugin {
         }
         stopInternalStream();
         try {
+            String token = generateSessionToken();
             ServerSocket srv = new ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"));
+            srv.setSoTimeout(WS_ACCEPT_TIMEOUT_MS);
             int port = srv.getLocalPort();
             wsServerSocket = srv;
             streamRunning.set(true);
 
-            Thread t = new Thread(() -> runWsBulkLoop(srv), "RtlUsbIqStream");
+            Thread t = new Thread(() -> runWsBulkLoop(srv, token), "RtlUsbIqStream");
             t.setPriority(Thread.MAX_PRIORITY);
             streamThread = t;
             t.start();
 
             JSObject ret = new JSObject();
-            ret.put("wsUrl", "ws://127.0.0.1:" + port);
+            ret.put("wsUrl", "ws://127.0.0.1:" + port + "/?token=" + token);
             call.resolve(ret);
         } catch (IOException e) {
             call.reject("Не удалось запустить локальный IQ поток: " + e.getMessage());
@@ -370,16 +432,18 @@ public class RtlUsbBridgePlugin extends Plugin {
 
     private void stopInternalStream() {
         streamRunning.set(false);
-        if (wsClientSocket != null) {
+        Socket cs = wsClientSocket;
+        if (cs != null) {
             try {
-                wsClientSocket.close();
+                cs.close();
             } catch (Exception ignored) {
             }
             wsClientSocket = null;
         }
-        if (wsServerSocket != null) {
+        ServerSocket ss = wsServerSocket;
+        if (ss != null) {
             try {
-                wsServerSocket.close();
+                ss.close();
             } catch (Exception ignored) {
             }
             wsServerSocket = null;
@@ -393,7 +457,7 @@ public class RtlUsbBridgePlugin extends Plugin {
         }
     }
 
-    private void runWsBulkLoop(ServerSocket srv) {
+    private void runWsBulkLoop(ServerSocket srv, String expectedToken) {
         try {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
         } catch (Exception ignored) {
@@ -402,14 +466,28 @@ public class RtlUsbBridgePlugin extends Plugin {
         try {
             client = srv.accept();
             wsClientSocket = client;
+            client.setSoTimeout(WS_HANDSHAKE_TIMEOUT_MS);
             client.setTcpNoDelay(true);
             client.setSendBufferSize(BULK_BUF_SIZE * 4);
 
             BufferedReader reader = new BufferedReader(
                     new InputStreamReader(client.getInputStream(), StandardCharsets.US_ASCII));
+            String requestLine = reader.readLine();
+            String providedToken = extractQueryToken(requestLine);
+            byte[] expectedBytes = expectedToken.getBytes(StandardCharsets.US_ASCII);
+            byte[] providedBytes = providedToken != null
+                    ? providedToken.getBytes(StandardCharsets.US_ASCII)
+                    : new byte[0];
+            boolean tokenOk = MessageDigest.isEqual(expectedBytes, providedBytes);
+
             String wsKey = null;
             String line;
+            int headerCount = 0;
             while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                if (++headerCount > 64) {
+                    client.close();
+                    return;
+                }
                 int colon = line.indexOf(':');
                 if (colon > 0) {
                     String name = line.substring(0, colon).trim();
@@ -418,7 +496,19 @@ public class RtlUsbBridgePlugin extends Plugin {
                     }
                 }
             }
-            if (wsKey == null) {
+
+            OutputStream out = client.getOutputStream();
+            if (!tokenOk) {
+                out.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"
+                        .getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+                client.close();
+                return;
+            }
+            if (wsKey == null || !WS_KEY_PATTERN.matcher(wsKey).matches()) {
+                out.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
+                        .getBytes(StandardCharsets.US_ASCII));
+                out.flush();
                 client.close();
                 return;
             }
@@ -428,13 +518,13 @@ public class RtlUsbBridgePlugin extends Plugin {
                     .getBytes(StandardCharsets.US_ASCII));
             String accept = Base64.encodeToString(digest, Base64.NO_WRAP);
 
-            OutputStream out = client.getOutputStream();
             String headers = "HTTP/1.1 101 Switching Protocols\r\n"
                     + "Upgrade: websocket\r\n"
                     + "Connection: Upgrade\r\n"
                     + "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
             out.write(headers.getBytes(StandardCharsets.US_ASCII));
             out.flush();
+            client.setSoTimeout(0);
 
             byte[] usbBuf = new byte[BULK_BUF_SIZE];
             byte[] frameHdr = new byte[10];
@@ -492,7 +582,7 @@ public class RtlUsbBridgePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        unregisterPermissionReceiver();
+        unregisterPermissionReceiver(true);
         stopInternalStream();
         synchronized (usbLock) {
             closeInternalLocked();

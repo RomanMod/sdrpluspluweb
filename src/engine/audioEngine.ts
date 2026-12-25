@@ -122,7 +122,8 @@ class SDRAudioEngine {
 
     const now = this.ctx.currentTime;
     const squelched = params.squelchEnabled && params.levelDb < params.squelchLevel;
-    const vol = params.muted || squelched ? 0 : Math.pow(params.volume, 1.5) * 0.35;
+    const clampedVol = Number.isFinite(params.volume) ? Math.max(0, Math.min(1, params.volume)) : 0;
+    const vol = params.muted || squelched ? 0 : Math.pow(clampedVol, 1.5) * 0.35;
     this.masterGain.gain.setTargetAtTime(vol, now, 0.03);
 
     // FM quieting curve vs AM linear noise
@@ -161,7 +162,7 @@ class SDRAudioEngine {
       const f = 900 + ((this.stepIdx * 173) % 900);
       this.oscPrimary.frequency.setTargetAtTime(f, now, 0.01);
       this.oscHarmonic.frequency.setTargetAtTime(f * 1.25, now, 0.01);
-    } else if (this.currentAudioType === 'morse' || this.currentMode === 'CW') {
+    } else if (this.currentAudioType === 'morse' || (this.currentMode === 'CW' && this.currentAudioType !== null)) {
       const pattern = [1, 1, 0, 1, 0, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0];
       const on = pattern[this.stepIdx % pattern.length] === 1;
       this.oscPrimary.frequency.setTargetAtTime(700, now, 0.005);
@@ -180,31 +181,39 @@ class SDRAudioEngine {
   public startRecording(): boolean {
     this.ensureContext();
     if (!this.destNode || typeof MediaRecorder === 'undefined') return false;
+    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      return false;
+    }
     this.recordedChunks = [];
     try {
-      this.mediaRecorder = new MediaRecorder(this.destNode.stream);
-      this.mediaRecorder.ondataavailable = (e) => {
+      const recorder = new MediaRecorder(this.destNode.stream);
+      recorder.ondataavailable = (e) => {
         if (e.data.size > 0) this.recordedChunks.push(e.data);
       };
-      this.mediaRecorder.start(250);
+      this.mediaRecorder = recorder;
+      recorder.start(250);
       return true;
     } catch {
+      this.mediaRecorder = null;
       return false;
     }
   }
 
   public stopRecording(): Promise<Blob | null> {
     return new Promise((resolve) => {
-      if (!this.mediaRecorder || this.mediaRecorder.state === 'inactive') {
+      const recorder = this.mediaRecorder;
+      if (!recorder || recorder.state === 'inactive') {
+        this.mediaRecorder = null;
         resolve(null);
         return;
       }
-      this.mediaRecorder.onstop = () => {
-        const blob = new Blob(this.recordedChunks, { type: this.mediaRecorder?.mimeType || 'audio/webm' });
+      recorder.onstop = () => {
+        const blob = new Blob(this.recordedChunks, { type: recorder.mimeType || 'audio/webm' });
         this.recordedChunks = [];
+        if (this.mediaRecorder === recorder) this.mediaRecorder = null;
         resolve(blob);
       };
-      this.mediaRecorder.stop();
+      recorder.stop();
     });
   }
 }

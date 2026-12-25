@@ -269,10 +269,10 @@ export const SourcePanel: React.FC<SourcePanelProps> = ({
                 min={0}
                 max={R820T_GAINS_DB.length - 1}
                 step={1}
-                value={Math.max(
-                  0,
-                  R820T_GAINS_DB.findIndex((g) => g >= source.rtlGainDb)
-                )}
+                value={(() => {
+                  const idx = R820T_GAINS_DB.findIndex((g) => g >= source.rtlGainDb);
+                  return idx === -1 ? R820T_GAINS_DB.length - 1 : idx;
+                })()}
                 onChange={(e) => {
                   onSetAutoGainLive?.(false);
                   onChange({ ...source, rtlGainDb: R820T_GAINS_DB[Number(e.target.value)] ?? 28 });
@@ -335,6 +335,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = ({
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) onLoadWavFile(f);
+              e.target.value = '';
             }}
           />
           <button
@@ -349,6 +350,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = ({
             <Radio className="w-3 h-3 shrink-0" />
             <span>{source.wavFileName ?? 'No WAV loaded — upload any .wav file for live FFT'}</span>
           </div>
+          {usbError && <div className="text-[11px] text-amber-300 leading-snug">{usbError}</div>}
         </div>
       )}
 

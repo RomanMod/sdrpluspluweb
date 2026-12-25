@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Circle, Square, Download } from 'lucide-react';
 import { audioEngine } from '../engine/audioEngine';
 
@@ -10,6 +10,7 @@ export const RecorderPanel: React.FC<RecorderPanelProps> = ({ playing }) => {
   const [recording, setRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [lastClip, setLastClip] = useState<{ url: string; name: string; sizeKb: number } | null>(null);
+  const lastUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!recording) return;
@@ -17,25 +18,44 @@ export const RecorderPanel: React.FC<RecorderPanelProps> = ({ playing }) => {
     return () => window.clearInterval(t);
   }, [recording]);
 
-  const startRec = () => {
-    if (!playing) return;
-    if (audioEngine.startRecording()) {
-      setElapsedSec(0);
-      setRecording(true);
-    }
-  };
+  useEffect(() => {
+    return () => {
+      if (lastUrlRef.current) {
+        URL.revokeObjectURL(lastUrlRef.current);
+        lastUrlRef.current = null;
+      }
+    };
+  }, []);
 
-  const stopRec = async () => {
+  const stopRec = useCallback(async () => {
     setRecording(false);
     const blob = await audioEngine.stopRecording();
     if (blob) {
+      if (lastUrlRef.current) {
+        URL.revokeObjectURL(lastUrlRef.current);
+      }
       const url = URL.createObjectURL(blob);
+      lastUrlRef.current = url;
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       setLastClip({
         url,
         name: `sdrpp_audio_${stamp}.webm`,
         sizeKb: Math.max(1, Math.round(blob.size / 1024)),
       });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!playing && recording) {
+      void stopRec();
+    }
+  }, [playing, recording, stopRec]);
+
+  const startRec = () => {
+    if (!playing) return;
+    if (audioEngine.startRecording()) {
+      setElapsedSec(0);
+      setRecording(true);
     }
   };
 

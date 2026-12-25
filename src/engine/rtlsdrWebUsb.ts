@@ -489,6 +489,9 @@ export class RtlSdrWebUsbDriver {
         void RtlUsbNative.stopStream().catch(() => {});
         return;
       }
+      if (!/^ws:\/\/127\.0\.0\.1:\d+\//.test(wsUrl)) {
+        throw new Error('Отклонён некорректный адрес локального USB потока');
+      }
       const ws = new WebSocket(wsUrl);
       ws.binaryType = 'arraybuffer';
       this.nativeStreamWs = ws;
@@ -598,7 +601,7 @@ export class RtlSdrWebUsbDriver {
       },
       len
     );
-    if (!res.data) return 0;
+    if (!res.data || res.data.byteLength < len) return 0;
     return len === 2 ? res.data.getUint16(0, false) : res.data.getUint8(0);
   }
 
@@ -658,15 +661,18 @@ export class RtlSdrWebUsbDriver {
 
   private async setGpioBit(gpio: number, val: number): Promise<void> {
     const mask = 1 << gpio;
-    const gpo = (await this.readReg(SYSB, GPO, 1))[0];
-    const nextGpo = val ? gpo | mask : gpo & ~mask;
+    const gpoRes = await this.readReg(SYSB, GPO, 1);
+    if (gpoRes.length < 1) return;
+    const nextGpo = val ? gpoRes[0] | mask : gpoRes[0] & ~mask;
     await this.writeReg(SYSB, GPO, [nextGpo]);
 
-    const gpd = (await this.readReg(SYSB, GPD, 1))[0];
-    await this.writeReg(SYSB, GPD, [gpd & ~mask]);
+    const gpdRes = await this.readReg(SYSB, GPD, 1);
+    if (gpdRes.length < 1) return;
+    await this.writeReg(SYSB, GPD, [gpdRes[0] & ~mask]);
 
-    const gpoe = (await this.readReg(SYSB, GPOE, 1))[0];
-    await this.writeReg(SYSB, GPOE, [gpoe | mask]);
+    const gpoeRes = await this.readReg(SYSB, GPOE, 1);
+    if (gpoeRes.length < 1) return;
+    await this.writeReg(SYSB, GPOE, [gpoeRes[0] | mask]);
   }
 
   private async setFir(): Promise<void> {
@@ -795,6 +801,7 @@ export class RtlSdrWebUsbDriver {
   }
 
   public async setSampleRate(rateHz: number): Promise<void> {
+    if (!Number.isFinite(rateHz) || rateHz <= 0) return;
     this.sampleRate = rateHz;
     if (!this.isConnected()) return;
     return this.enqueue(async () => {
@@ -938,6 +945,7 @@ export class RtlSdrWebUsbDriver {
   }
 
   private async r82xxSetPll(freqHz: number): Promise<void> {
+    if (!Number.isFinite(freqHz) || freqHz <= 0) return;
     const vcoMinKhz = 1_770_000;
     const vcoMaxKhz = vcoMinKhz * 2;
     const freqKhz = Math.floor((freqHz + 500) / 1000);
@@ -1057,8 +1065,20 @@ export class RtlTcpWebSocketClient {
     onError: (msg: string) => void
   ): void {
     this.disconnect();
+    const trimmed = url.trim();
+    let parsed: URL;
     try {
-      const ws = new WebSocket(url);
+      parsed = new URL(trimmed);
+    } catch {
+      onError('Некорректный адрес RTL-TCP. Используйте формат ws://host:port или wss://host:port');
+      return;
+    }
+    if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
+      onError('Разрешены только протоколы ws:// и wss:// для RTL-TCP');
+      return;
+    }
+    try {
+      const ws = new WebSocket(parsed.toString());
       ws.binaryType = 'arraybuffer';
       let headerSkipped = false;
 
@@ -1079,7 +1099,7 @@ export class RtlTcpWebSocketClient {
         if (bytes.length > 0) onIq(bytes);
       };
       ws.onerror = () => {
-        onError(`Не удалось подключиться к ${url}`);
+        onError(`Не удалось подключиться к ${parsed.host}`);
       };
       ws.onclose = () => {
         this.ws = null;
@@ -1091,11 +1111,11 @@ export class RtlTcpWebSocketClient {
   }
 
   public sendCommand(cmd: number, param: number): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !Number.isFinite(param)) return;
     const buf = new ArrayBuffer(5);
     const view = new DataView(buf);
-    view.setUint8(0, cmd);
-    view.setUint32(1, Math.round(param), false);
+    view.setUint8(0, cmd & 0xff);
+    view.setUint32(1, Math.max(0, Math.min(0xffffffff, Math.round(param))), false);
     this.ws.send(buf);
   }
 

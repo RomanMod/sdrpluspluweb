@@ -162,12 +162,15 @@ export const DisplayPanel: React.FC<DisplayPanelProps> = ({ display, onChange, o
               min={3}
               max={60}
               value={display.peakThresholdDb}
-              onChange={(e) =>
-                onChange({
-                  ...display,
-                  peakThresholdDb: Math.max(3, Math.min(60, Number(e.target.value))),
-                })
-              }
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v)) {
+                  onChange({
+                    ...display,
+                    peakThresholdDb: Math.max(3, Math.min(60, v)),
+                  });
+                }
+              }}
               className="w-12 bg-[var(--sdr-frame-bg)] border border-[var(--sdr-border)] rounded px-1 py-0.5 text-xs font-mono"
             />
           </div>

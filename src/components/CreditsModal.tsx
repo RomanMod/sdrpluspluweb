@@ -46,7 +46,7 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, onClose }) => 
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded hover:bg-[var(--sdr-btn-hover)] text-[var(--sdr-text)]"
+            className="p-1 rounded hover:bg-[var(--sdr-button-hover)] text-[var(--sdr-text)]"
           >
             <X className="w-4 h-4" />
           </button>
