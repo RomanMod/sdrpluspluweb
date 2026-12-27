@@ -167,6 +167,8 @@ export default function App() {
   const [autoGridSpeedKhz, setAutoGridSpeedKhz] = useState<number>(() =>
     loadLSRaw('sdrpp_auto_grid_speed_khz', 15)
   );
+  const [editingAutoSpeed, setEditingAutoSpeed] = useState(false);
+  const [autoSpeedDraft, setAutoSpeedDraft] = useState('');
   const autoGridFracRef = useRef(0);
   const [volume, setVolume] = useState(0.7);
   const [muted, setMuted] = useState(true); // start muted until user unmutes (browser autoplay policy)
@@ -244,7 +246,7 @@ export default function App() {
       iqImbalance: false,
       simulateDcSpike: true,
       rtlDirectSampling: 0,
-      rtlGainDb: 28,
+      rtlGainDb: 0,
       rtlAgc: false,
       rtlBiasT: false,
       rtlTcpUrl: 'ws://localhost:1235',
@@ -343,7 +345,7 @@ export default function App() {
       warnLowBand: true,
       autoSwitchDS: false,
       dongle: 0,
-      gainDb: 28,
+      gainDb: 0,
       useGain: false,
       autoGainEach: false,
       repeatMin: 0,
@@ -384,7 +386,7 @@ export default function App() {
         warnLowBand: true,
         autoSwitchDS: false,
         dongle: 0,
-        gainDb: 28,
+        gainDb: 0,
         useGain: false,
         autoGainEach: false,
         repeatMin: 0,
@@ -409,7 +411,7 @@ export default function App() {
         warnLowBand: true,
         autoSwitchDS: true,
         dongle: 1,
-        gainDb: 28,
+        gainDb: 0,
         useGain: false,
         autoGainEach: false,
         repeatMin: 0,
@@ -2029,8 +2031,8 @@ export default function App() {
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-[var(--sdr-bg)] text-[var(--sdr-text)]">
       {/* Top Toolbar (matching main_window.cpp) */}
-      <header className="h-12 shrink-0 flex items-center justify-between gap-2 px-2.5 bg-[var(--sdr-window-bg)] border-b border-[var(--sdr-border)] overflow-hidden">
-        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+      <header className="h-12 shrink-0 flex items-center justify-between gap-2 px-2.5 bg-[var(--sdr-window-bg)] border-b border-[var(--sdr-border)]">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <button
             type="button"
             onClick={() => setShowMenu((v) => !v)}
@@ -2102,8 +2104,12 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleSetTuningMode(tuningMode === 'center' ? 'normal' : 'center')}
-            title={tuningMode === 'center' ? 'Center Tuning (click for Normal)' : 'Normal Tuning (click for Center)'}
-            className={`p-1.5 rounded border border-[var(--sdr-border)] flex items-center gap-1 text-xs ${
+            title={
+              tuningMode === 'center'
+                ? 'Фиксация по центру (приёмник всегда в центре экрана; клик — обычный режим)'
+                : 'Обычный режим настройки (маркер двигается по экрану; клик — фиксация по центру)'
+            }
+            className={`h-[30px] w-[30px] shrink-0 rounded border border-[var(--sdr-border)] flex items-center justify-center transition-colors ${
               tuningMode === 'center'
                 ? 'bg-[var(--sdr-tab-active)] text-white'
                 : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)]'
@@ -2118,8 +2124,8 @@ export default function App() {
 
           {/* Smooth Grid Pan Buttons + Step Selector */}
           <div
-            className="flex items-center rounded border border-[var(--sdr-border)] overflow-hidden bg-black/25"
-            title="Плавный сдвиг сетки: нажимайте для шага или удерживайте для плавного скольжения"
+            className="h-[30px] shrink-0 flex items-center rounded border border-[var(--sdr-border)] overflow-hidden bg-black/25"
+            title="Сдвиг сетки по шагу: нажимайте для шага или удерживайте для плавного хода"
           >
             <button
               type="button"
@@ -2134,26 +2140,34 @@ export default function App() {
                 }
               }}
               title={`Сдвинуть сетку ниже (−${gridStepHz >= 1000 ? `${gridStepHz / 1000} кГц` : `${gridStepHz} Гц`}). Удерживайте для плавного хода`}
-              className="p-1.5 bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] active:bg-[var(--sdr-tab-active)] border-r border-[var(--sdr-border)] transition-colors select-none"
+              className="h-full w-7 shrink-0 flex items-center justify-center bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] active:bg-[var(--sdr-tab-active)] border-r border-[var(--sdr-border)] transition-colors select-none"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <select
-              value={gridStepHz}
-              onChange={(e) => setGridStepHz(Number(e.target.value))}
-              title="Шаг перемещения сетки"
-              className="h-[28px] px-1.5 bg-transparent text-[11px] font-mono text-[var(--sdr-text)] outline-none cursor-pointer"
+            <div
+              className="relative h-full min-w-[30px] flex items-center justify-center px-1.5 hover:bg-[var(--sdr-button-hover)] transition-colors cursor-pointer"
+              title={`Шаг перемещения сетки: ${gridStepHz / 1000} кГц (нажмите, чтобы выбрать)`}
             >
-              {[5000, 10000, 25000, 50000, 100000, 250000, 500000].map((v) => (
-                <option
-                  key={v}
-                  value={v}
-                  style={{ backgroundColor: 'var(--sdr-popup-bg)', color: 'var(--sdr-text)' }}
-                >
-                  {v / 1000} kHz
-                </option>
-              ))}
-            </select>
+              <span className="text-[11px] font-mono text-[var(--sdr-text)] leading-none select-none">
+                {gridStepHz / 1000}
+              </span>
+              <select
+                value={gridStepHz}
+                onChange={(e) => setGridStepHz(Number(e.target.value))}
+                aria-label="Шаг перемещения сетки"
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              >
+                {[5000, 10000, 25000, 50000, 100000, 250000, 500000].map((v) => (
+                  <option
+                    key={v}
+                    value={v}
+                    style={{ backgroundColor: 'var(--sdr-popup-bg)', color: 'var(--sdr-text)' }}
+                  >
+                    {v / 1000} кГц
+                  </option>
+                ))}
+              </select>
+            </div>
             <button
               type="button"
               onPointerDown={(e) => {
@@ -2167,7 +2181,7 @@ export default function App() {
                 }
               }}
               title={`Сдвинуть сетку выше (+${gridStepHz >= 1000 ? `${gridStepHz / 1000} кГц` : `${gridStepHz} Гц`}). Удерживайте для плавного хода`}
-              className="p-1.5 bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] active:bg-[var(--sdr-tab-active)] border-l border-[var(--sdr-border)] transition-colors select-none"
+              className="h-full w-7 shrink-0 flex items-center justify-center bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] active:bg-[var(--sdr-tab-active)] border-l border-[var(--sdr-border)] transition-colors select-none"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -2175,7 +2189,7 @@ export default function App() {
 
           {/* Continuous Smooth Auto-Slide Grid Controls */}
           <div
-            className="flex items-center rounded border border-[var(--sdr-border)] overflow-hidden bg-black/25 shrink-0"
+            className="h-[30px] shrink-0 flex items-center rounded border border-[var(--sdr-border)] overflow-hidden bg-black/25"
             title="Плавный автосдвиг сетки: нажмите ◄◄ или ►►, чтобы график сам плавно ехал с заданной скоростью (повторное нажатие — стоп)"
           >
             <button
@@ -2186,7 +2200,7 @@ export default function App() {
                   ? 'Остановить плавный автосдвиг'
                   : `Запустить плавный автосдвиг влево по частоте (−${autoGridSpeedKhz} кГц/с; график плавно едет вправо)`
               }
-              className={`p-1.5 border-r border-[var(--sdr-border)] transition-colors select-none ${
+              className={`h-full w-7 shrink-0 flex items-center justify-center border-r border-[var(--sdr-border)] transition-colors select-none ${
                 autoGridDir === -1
                   ? 'bg-sky-600 text-white'
                   : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)]'
@@ -2194,24 +2208,63 @@ export default function App() {
             >
               <ChevronsLeft className="w-4 h-4" />
             </button>
-            <div className="flex items-center h-[28px] px-1.5 gap-0.5 bg-transparent">
-              <input
-                type="number"
-                min={0.1}
-                max={5000}
-                step={1}
-                value={autoGridSpeedKhz}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (!Number.isNaN(val)) {
-                    setAutoGridSpeedKhz(Math.max(0.1, Math.min(5000, Math.round(val * 10) / 10)));
+            {editingAutoSpeed ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const cleaned = autoSpeedDraft.trim().replace(',', '.');
+                  if (cleaned !== '') {
+                    const val = Number(cleaned);
+                    if (Number.isFinite(val)) {
+                      setAutoGridSpeedKhz(Math.max(0.1, Math.min(5000, Math.round(val * 10) / 10)));
+                    }
                   }
+                  setEditingAutoSpeed(false);
                 }}
-                title="Скорость плавного сдвига (кГц/с) — можно задать любую от 0.1 до 5000"
-                className="w-11 bg-transparent text-[11px] font-mono text-[var(--sdr-text)] text-right outline-none"
-              />
-              <span className="text-[10px] text-[var(--sdr-text-disabled)] select-none">кГц/с</span>
-            </div>
+                className="flex items-center h-full px-1.5 gap-1 bg-black/40"
+              >
+                <input
+                  autoFocus
+                  type="text"
+                  inputMode="decimal"
+                  value={autoSpeedDraft}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => setAutoSpeedDraft(e.target.value)}
+                  onBlur={() => {
+                    const cleaned = autoSpeedDraft.trim().replace(',', '.');
+                    if (cleaned !== '') {
+                      const val = Number(cleaned);
+                      if (Number.isFinite(val)) {
+                        setAutoGridSpeedKhz(Math.max(0.1, Math.min(5000, Math.round(val * 10) / 10)));
+                      }
+                    }
+                    setEditingAutoSpeed(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setAutoSpeedDraft('');
+                      setEditingAutoSpeed(false);
+                    }
+                  }}
+                  aria-label="Скорость плавного сдвига (кГц/с)"
+                  title="Скорость плавного сдвига (кГц/с) — от 0.1 до 5000"
+                  className="w-9 bg-transparent text-[11px] font-mono text-[var(--sdr-text)] text-center outline-none"
+                />
+                <span className="text-[10px] text-[var(--sdr-text-disabled)] whitespace-nowrap select-none">кГц/с</span>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setAutoSpeedDraft(String(autoGridSpeedKhz));
+                  setEditingAutoSpeed(true);
+                }}
+                title={`Скорость плавного сдвига: ${autoGridSpeedKhz} кГц/с (нажмите, чтобы изменить)`}
+                className="h-full min-w-[30px] px-1.5 flex items-center justify-center text-[11px] font-mono text-[var(--sdr-text)] hover:bg-[var(--sdr-button-hover)] transition-colors cursor-pointer select-none"
+              >
+                {autoGridSpeedKhz}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setAutoGridDir((d) => (d === 1 ? 0 : 1))}
@@ -2220,7 +2273,7 @@ export default function App() {
                   ? 'Остановить плавный автосдвиг'
                   : `Запустить плавный автосдвиг вправо по частоте (+${autoGridSpeedKhz} кГц/с; график плавно едет влево)`
               }
-              className={`p-1.5 border-l border-[var(--sdr-border)] transition-colors select-none ${
+              className={`h-full w-7 shrink-0 flex items-center justify-center border-l border-[var(--sdr-border)] transition-colors select-none ${
                 autoGridDir === 1
                   ? 'bg-sky-600 text-white'
                   : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)]'
@@ -2405,7 +2458,7 @@ export default function App() {
               type="button"
               onClick={toggleTopExtras}
               title="Показать панель: День/Ночь, USB, FPS и качество"
-              className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--sdr-border)] bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] text-[11px] text-[var(--sdr-text)] transition-colors"
+              className="h-[30px] flex items-center gap-1 px-2 rounded border border-[var(--sdr-border)] bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] text-[11px] text-[var(--sdr-text)] transition-colors"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
               <SlidersHorizontal className="w-3.5 h-3.5" />

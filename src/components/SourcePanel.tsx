@@ -275,7 +275,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = ({
                 })()}
                 onChange={(e) => {
                   onSetAutoGainLive?.(false);
-                  onChange({ ...source, rtlGainDb: R820T_GAINS_DB[Number(e.target.value)] ?? 28 });
+                  onChange({ ...source, rtlGainDb: R820T_GAINS_DB[Number(e.target.value)] ?? 0 });
                 }}
                 className="w-full accent-[var(--sdr-slider)]"
               />

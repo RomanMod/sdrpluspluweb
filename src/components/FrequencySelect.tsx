@@ -143,7 +143,7 @@ export const FrequencySelect: React.FC<FrequencySelectProps> = ({
           e.preventDefault();
           commitDirect();
         }}
-        className="flex items-center"
+        className="flex items-center shrink-0"
       >
         <input
           autoFocus
@@ -155,7 +155,7 @@ export const FrequencySelect: React.FC<FrequencySelectProps> = ({
             if (e.key === 'Escape') setEditing(false);
           }}
           placeholder="МГц или Гц"
-          className="h-8 w-44 px-2 font-mono text-lg bg-black/50 border border-[var(--sdr-slider)] text-[var(--sdr-text)] rounded outline-none"
+          className="h-[30px] w-44 px-2 font-mono text-base bg-black/50 border border-[var(--sdr-slider)] text-[var(--sdr-text)] rounded outline-none"
         />
       </form>
     );
@@ -163,7 +163,7 @@ export const FrequencySelect: React.FC<FrequencySelectProps> = ({
 
   return (
     <div
-      className="flex items-center select-none font-mono tracking-tight bg-[var(--sdr-frame-bg)] border border-[var(--sdr-border)] rounded px-2 py-0.5"
+      className="h-[30px] shrink-0 flex items-center select-none font-mono tracking-tight bg-[var(--sdr-frame-bg)] border border-[var(--sdr-border)] rounded px-1.5"
       title="Клик по верхней/нижней части цифры или колесо мыши меняют частоту; удержание кнопки плавно ускоряет прокрутку. Карандаш — ввод вручную."
     >
       {DIGIT_POWERS.map((power, idx) => {
@@ -186,7 +186,7 @@ export const FrequencySelect: React.FC<FrequencySelectProps> = ({
                 const isTop = e.clientY - rect.top < rect.height / 2;
                 startDigitHold(power, isTop ? 1 : -1);
               }}
-              className={`inline-block w-[15px] text-center text-[22px] leading-[26px] font-semibold cursor-ns-resize rounded transition-colors hover:bg-[var(--sdr-header-hover)] ${
+              className={`inline-block w-[13px] md:w-[15px] text-center text-[18px] md:text-[21px] leading-[24px] font-semibold cursor-ns-resize rounded transition-colors hover:bg-[var(--sdr-header-hover)] ${
                 isLeadingZero ? 'text-[var(--sdr-text-disabled)]' : 'text-[var(--sdr-text)]'
               }`}
             >
@@ -194,7 +194,7 @@ export const FrequencySelect: React.FC<FrequencySelectProps> = ({
             </span>
             {showDot && (
               <span
-                className={`text-[20px] leading-[26px] px-[1px] ${
+                className={`text-[16px] md:text-[19px] leading-[24px] px-[0.5px] ${
                   idx < firstNonZero ? 'text-[var(--sdr-text-disabled)]' : 'text-[var(--sdr-text)]'
                 }`}
               >
@@ -204,13 +204,13 @@ export const FrequencySelect: React.FC<FrequencySelectProps> = ({
           </React.Fragment>
         );
       })}
-      <span className="ml-1.5 text-[11px] font-sans text-[var(--sdr-text-disabled)]">Hz</span>
+      <span className="ml-1 text-[10px] font-sans text-[var(--sdr-text-disabled)]">Hz</span>
       <button
         type="button"
         disabled={disabled}
         onClick={openManualEdit}
         title="Ввести частоту вручную (например: 100.5, 433.92M, 7100k)"
-        className="ml-1.5 p-1 rounded border border-transparent hover:border-[var(--sdr-border)] hover:bg-[var(--sdr-button-hover)] text-[var(--sdr-text-disabled)] hover:text-[var(--sdr-text)] transition-colors disabled:opacity-40 disabled:pointer-events-none"
+        className="ml-1 p-1 rounded border border-transparent hover:border-[var(--sdr-border)] hover:bg-[var(--sdr-button-hover)] text-[var(--sdr-text-disabled)] hover:text-[var(--sdr-text)] transition-colors disabled:opacity-40 disabled:pointer-events-none"
       >
         <Pencil className="w-3.5 h-3.5" />
       </button>

@@ -289,7 +289,7 @@ export class RtlSdrWebUsbDriver {
   private directSampling = 0;
   private sampleRate = 1_024_000;
   private centerFreq = 100_000_000;
-  private gainDb = 28.0;
+  private gainDb = 0.0;
   private agc = false;
   private biasT = false;
   private onIqCallback: ((iq: Uint8Array) => void) | null = null;
