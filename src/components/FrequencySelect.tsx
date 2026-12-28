@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pencil } from 'lucide-react';
+import { Minus, Pencil, Plus } from 'lucide-react';
 
 interface FrequencySelectProps {
   frequencyHz: number;
@@ -20,6 +20,28 @@ const DIGIT_POWERS = [
   1, // Hz
 ];
 
+const LS_STEP_POWER_KEY = 'sdrpp_freq_step_power';
+const HOLD_INITIAL_DELAY_MS = 350;
+const HOLD_REPEAT_MS = 380;
+
+function formatPowerLabel(power: number): string {
+  if (power >= 1_000_000_000) return `${power / 1_000_000_000} ГГц`;
+  if (power >= 1_000_000) return `${power / 1_000_000} МГц`;
+  if (power >= 1_000) return `${power / 1_000} кГц`;
+  return `${power} Гц`;
+}
+
+function loadInitialPower(): number {
+  try {
+    const raw = window.localStorage.getItem(LS_STEP_POWER_KEY);
+    const parsed = raw ? Number(raw) : NaN;
+    if (DIGIT_POWERS.includes(parsed)) return parsed;
+  } catch {
+    // ignore storage errors
+  }
+  return 1_000_000;
+}
+
 export const FrequencySelect: React.FC<FrequencySelectProps> = ({
   frequencyHz,
   onChange,
@@ -27,6 +49,7 @@ export const FrequencySelect: React.FC<FrequencySelectProps> = ({
 }) => {
   const [editing, setEditing] = useState(false);
   const [inputVal, setInputVal] = useState('');
+  const [selectedPower, setSelectedPower] = useState<number>(loadInitialPower);
 
   const clamped = Math.max(0, Math.min(9_999_999_999, Math.round(frequencyHz)));
   const str = clamped.toString().padStart(10, '0');
@@ -38,13 +61,21 @@ export const FrequencySelect: React.FC<FrequencySelectProps> = ({
 
   const holdRef = useRef<{
     timeoutId: number | null;
-    repeatTimeoutId: number | null;
+    intervalId: number | null;
     active: boolean;
   }>({
     timeoutId: null,
-    repeatTimeoutId: null,
+    intervalId: null,
     active: false,
   });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LS_STEP_POWER_KEY, String(selectedPower));
+    } catch {
+      // ignore storage errors
+    }
+  }, [selectedPower]);
 
   let firstNonZero = str.search(/[1-9]/);
   if (firstNonZero === -1) firstNonZero = 9;
@@ -55,9 +86,9 @@ export const FrequencySelect: React.FC<FrequencySelectProps> = ({
       window.clearTimeout(holdRef.current.timeoutId);
       holdRef.current.timeoutId = null;
     }
-    if (holdRef.current.repeatTimeoutId !== null) {
-      window.clearTimeout(holdRef.current.repeatTimeoutId);
-      holdRef.current.repeatTimeoutId = null;
+    if (holdRef.current.intervalId !== null) {
+      window.clearInterval(holdRef.current.intervalId);
+      holdRef.current.intervalId = null;
     }
   }, []);
 
@@ -87,31 +118,21 @@ export const FrequencySelect: React.FC<FrequencySelectProps> = ({
     [disabled]
   );
 
-  const startDigitHold = (power: number, delta: number) => {
+  const startConstantHold = (delta: number) => {
     if (disabled) return;
     stopHold();
+    const power = selectedPower;
     stepDigit(power, delta);
     holdRef.current.active = true;
 
-    let stepCount = 0;
-    const scheduleNext = () => {
-      if (!holdRef.current.active) return;
-      // Progressive acceleration while held: starts at ~120ms and speeds up smoothly to ~24ms
-      const delayMs = Math.max(24, Math.round(120 * Math.pow(0.88, stepCount)));
-      holdRef.current.repeatTimeoutId = window.setTimeout(() => {
-        if (!holdRef.current.active) return;
-        stepCount += 1;
-        stepDigit(power, delta);
-        scheduleNext();
-      }, delayMs);
-    };
-
     holdRef.current.timeoutId = window.setTimeout(() => {
       if (!holdRef.current.active) return;
-      stepCount = 1;
       stepDigit(power, delta);
-      scheduleNext();
-    }, 240);
+      holdRef.current.intervalId = window.setInterval(() => {
+        if (!holdRef.current.active) return;
+        stepDigit(power, delta);
+      }, HOLD_REPEAT_MS);
+    }, HOLD_INITIAL_DELAY_MS);
   };
 
   const openManualEdit = () => {
@@ -135,6 +156,8 @@ export const FrequencySelect: React.FC<FrequencySelectProps> = ({
       onChange(Math.max(0, Math.min(9_999_999_999, Math.round(hz))));
     }
   };
+
+  const stepLabel = formatPowerLabel(selectedPower);
 
   if (editing) {
     return (
@@ -162,57 +185,104 @@ export const FrequencySelect: React.FC<FrequencySelectProps> = ({
   }
 
   return (
-    <div
-      className="h-[30px] shrink-0 flex items-center select-none font-mono tracking-tight bg-[var(--sdr-frame-bg)] border border-[var(--sdr-border)] rounded px-1.5"
-      title="Клик по верхней/нижней части цифры или колесо мыши меняют частоту; удержание кнопки плавно ускоряет прокрутку. Карандаш — ввод вручную."
-    >
-      {DIGIT_POWERS.map((power, idx) => {
-        const ch = str[idx];
-        const isLeadingZero = idx < firstNonZero;
-        const showDot = idx === 0 || idx === 3 || idx === 6;
-
-        return (
-          <React.Fragment key={power}>
-            <span
-              onWheel={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                stepDigit(power, e.deltaY < 0 ? 1 : -1);
-              }}
-              onPointerDown={(e) => {
-                if (e.button !== 0) return;
-                e.preventDefault();
-                const rect = e.currentTarget.getBoundingClientRect();
-                const isTop = e.clientY - rect.top < rect.height / 2;
-                startDigitHold(power, isTop ? 1 : -1);
-              }}
-              className={`inline-block w-[13px] md:w-[15px] text-center text-[18px] md:text-[21px] leading-[24px] font-semibold cursor-ns-resize rounded transition-colors hover:bg-[var(--sdr-header-hover)] ${
-                isLeadingZero ? 'text-[var(--sdr-text-disabled)]' : 'text-[var(--sdr-text)]'
-              }`}
-            >
-              {ch}
-            </span>
-            {showDot && (
-              <span
-                className={`text-[16px] md:text-[19px] leading-[24px] px-[0.5px] ${
-                  idx < firstNonZero ? 'text-[var(--sdr-text-disabled)]' : 'text-[var(--sdr-text)]'
-                }`}
-              >
-                .
-              </span>
-            )}
-          </React.Fragment>
-        );
-      })}
-      <span className="ml-1 text-[10px] font-sans text-[var(--sdr-text-disabled)]">Hz</span>
+    <div className="h-[30px] shrink-0 flex items-center select-none font-mono tracking-tight bg-[var(--sdr-frame-bg)] border border-[var(--sdr-border)] rounded overflow-hidden">
       <button
         type="button"
         disabled={disabled}
-        onClick={openManualEdit}
-        title="Ввести частоту вручную (например: 100.5, 433.92M, 7100k)"
-        className="ml-1 p-1 rounded border border-transparent hover:border-[var(--sdr-border)] hover:bg-[var(--sdr-button-hover)] text-[var(--sdr-text-disabled)] hover:text-[var(--sdr-text)] transition-colors disabled:opacity-40 disabled:pointer-events-none"
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          startConstantHold(-1);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            stepDigit(selectedPower, -1);
+          }
+        }}
+        aria-label={`Уменьшить частоту на ${stepLabel}`}
+        title={`−${stepLabel} (удерживайте для плавного уменьшения)`}
+        className="h-full w-7 shrink-0 flex items-center justify-center bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] active:bg-[var(--sdr-tab-active)] border-r border-[var(--sdr-border)] text-[var(--sdr-text)] transition-colors touch-none select-none disabled:opacity-40 disabled:pointer-events-none"
       >
-        <Pencil className="w-3.5 h-3.5" />
+        <Minus className="w-3.5 h-3.5" />
+      </button>
+
+      <div
+        className="flex items-center px-1.5"
+        title={`Нажмите на нужный разряд, чтобы выбрать шаг (сейчас: ${stepLabel})`}
+      >
+        {DIGIT_POWERS.map((power, idx) => {
+          const ch = str[idx];
+          const isLeadingZero = idx < firstNonZero;
+          const isSelected = power === selectedPower;
+          const showDot = idx === 0 || idx === 3 || idx === 6;
+
+          return (
+            <React.Fragment key={power}>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => setSelectedPower(power)}
+                onWheel={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSelectedPower(power);
+                  stepDigit(power, e.deltaY < 0 ? 1 : -1);
+                }}
+                title={`Выбрать шаг: ${formatPowerLabel(power)}`}
+                className={`inline-flex items-center justify-center w-[13px] md:w-[15px] h-[24px] text-[18px] md:text-[21px] leading-none font-semibold rounded transition-colors cursor-pointer disabled:cursor-default ${
+                  isSelected
+                    ? 'bg-sky-500/25 ring-1 ring-inset ring-[var(--sdr-slider)] text-[var(--sdr-text)]'
+                    : isLeadingZero
+                      ? 'text-[var(--sdr-text-disabled)] hover:bg-[var(--sdr-header-hover)]'
+                      : 'text-[var(--sdr-text)] hover:bg-[var(--sdr-header-hover)]'
+                }`}
+              >
+                {ch}
+              </button>
+              {showDot && (
+                <span
+                  className={`text-[16px] md:text-[19px] leading-[24px] px-[0.5px] ${
+                    idx < firstNonZero ? 'text-[var(--sdr-text-disabled)]' : 'text-[var(--sdr-text)]'
+                  }`}
+                >
+                  .
+                </span>
+              )}
+            </React.Fragment>
+          );
+        })}
+        <span className="ml-1 text-[10px] font-sans text-[var(--sdr-text-disabled)]">Hz</span>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={openManualEdit}
+          title="Ввести частоту вручную (например: 100.5, 433.92M, 7100k)"
+          className="ml-1 p-1 rounded border border-transparent hover:border-[var(--sdr-border)] hover:bg-[var(--sdr-button-hover)] text-[var(--sdr-text-disabled)] hover:text-[var(--sdr-text)] transition-colors disabled:opacity-40 disabled:pointer-events-none"
+        >
+          <Pencil className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      <button
+        type="button"
+        disabled={disabled}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          startConstantHold(1);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            stepDigit(selectedPower, 1);
+          }
+        }}
+        aria-label={`Увеличить частоту на ${stepLabel}`}
+        title={`+${stepLabel} (удерживайте для плавного увеличения)`}
+        className="h-full w-7 shrink-0 flex items-center justify-center bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)] active:bg-[var(--sdr-tab-active)] border-l border-[var(--sdr-border)] text-[var(--sdr-text)] transition-colors touch-none select-none disabled:opacity-40 disabled:pointer-events-none"
+      >
+        <Plus className="w-3.5 h-3.5" />
       </button>
     </div>
   );
