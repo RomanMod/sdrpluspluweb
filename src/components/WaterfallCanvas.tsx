@@ -1327,8 +1327,8 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
         tag: 'M1',
         freq: cursor1Freq,
         lineCol: '#34d399',
-        bgCol: 'rgba(6, 78, 59, 0.92)',
-        borderCol: '#34d399',
+        bgCol: 'rgba(6, 78, 59, 0.54)',
+        borderCol: 'rgba(52, 211, 153, 0.85)',
       });
     }
     if (cursor2Freq !== null) {
@@ -1337,8 +1337,8 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
         tag: 'M2',
         freq: cursor2Freq,
         lineCol: '#fb923c',
-        bgCol: 'rgba(124, 45, 18, 0.92)',
-        borderCol: '#fb923c',
+        bgCol: 'rgba(124, 45, 18, 0.54)',
+        borderCol: 'rgba(251, 146, 60, 0.85)',
       });
     }
 
@@ -1347,6 +1347,7 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       freq: number;
       db: number;
       col: string;
+      offscreen: boolean;
     }> = [];
 
     // Shaded delta span between M1 and M2
@@ -1377,14 +1378,18 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
         const dw = ctx.measureText(dfLabel).width + 10;
         const dcx = (sx1 + sx2) / 2;
         if (spanPx >= dw + 10) {
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.56)';
           ctx.fillRect(dcx - dw / 2, bridgeY - 8, dw, 16);
-          ctx.strokeStyle = cursorsLocked ? 'rgba(251, 191, 36, 0.85)' : 'rgba(148, 163, 184, 0.65)';
+          ctx.strokeStyle = cursorsLocked ? 'rgba(251, 191, 36, 0.8)' : 'rgba(148, 163, 184, 0.55)';
           ctx.strokeRect(dcx - dw / 2, bridgeY - 8, dw, 16);
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+          ctx.shadowBlur = 2;
           ctx.fillStyle = cursorsLocked ? '#fde68a' : '#f8fafc';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(dfLabel, dcx, bridgeY);
+          ctx.restore();
           if (cursorsLocked) {
             dfBridgeHitboxRef.current = { x1: dcx - dw / 2, y1: bridgeY - 8, x2: dcx + dw / 2, y2: bridgeY + 8 };
           }
@@ -1407,9 +1412,10 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
             ? holdDrawBuf[pxClamped]
             : traceBuf[pxClamped];
 
-      cursorReadouts.push({ tag: cs.tag, freq, db: sampleDb, col: cs.lineCol });
+      const isOffscreen = freq < lowerFreq || freq > upperFreq;
+      cursorReadouts.push({ tag: cs.tag, freq, db: sampleDb, col: cs.lineCol, offscreen: isOffscreen });
 
-      if (freq < lowerFreq || freq > upperFreq) {
+      if (isOffscreen) {
         // Off-screen edge indicator button
         const isLeft = freq < lowerFreq;
         const label = isLeft ? `◀ ${cs.tag}` : `${cs.tag} ▶`;
@@ -1429,10 +1435,14 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
         ctx.strokeStyle = cs.borderCol;
         ctx.lineWidth = 1;
         ctx.strokeRect(bx, by, bw, 18);
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+        ctx.shadowBlur = 2;
         ctx.fillStyle = '#ffffff';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(label, bx + bw / 2, by + 9);
+        ctx.restore();
 
         cHitboxes.push({
           id: cs.id,
@@ -1495,10 +1505,14 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       ctx.strokeStyle = cs.borderCol;
       ctx.lineWidth = 1;
       ctx.strokeRect(bx, by, bw, bh);
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+      ctx.shadowBlur = 2;
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(badgeLabel, bx + bw / 2, by + bh / 2);
+      ctx.restore();
 
       cHitboxes.push({
         id: cs.id,
@@ -1511,11 +1525,12 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
     }
     cursorHitboxesRef.current = cHitboxes;
 
-    // Oscilloscope Measurement Summary Card (top-left of FFT when cursors active)
+    // Oscilloscope Measurement Summary Card (only unique info: off-screen markers and Δf / ΔL)
     if (cursorReadouts.length > 0) {
       ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
       const lines: Array<{ text: string; color: string }> = [];
       for (const r of cursorReadouts) {
+        if (!r.offscreen) continue;
         lines.push({
           text: `${r.tag}  ${formatFreqCompact(r.freq, viewBandwidth).padEnd(11, ' ')}  ${r.db.toFixed(1)} dB`,
           color: r.col,
@@ -1542,32 +1557,38 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
         });
       }
 
-      let maxW = 0;
-      for (const l of lines) {
-        maxW = Math.max(maxW, ctx.measureText(l.text).width);
-      }
-      const cardW = maxW + 16;
-      const cardH = lines.length * 15 + 10;
-      const cardX = fftMinX + 8;
-      // Place cleanly below any overlapping top cursor / offscreen badges
-      let cardY = baseBadgeY;
-      for (const pb of placedBadges) {
-        if (pb.x1 < cardX + cardW + 4 && pb.x2 + 4 > cardX && pb.y < cardY + cardH && pb.y + 18 > cardY) {
-          cardY = Math.min(fftMaxY - cardH - 6, pb.y + 22);
+      if (lines.length > 0) {
+        let maxW = 0;
+        for (const l of lines) {
+          maxW = Math.max(maxW, ctx.measureText(l.text).width);
         }
-      }
+        const cardW = maxW + 16;
+        const cardH = lines.length * 15 + 10;
+        const cardX = fftMinX + 8;
+        // Place cleanly below any overlapping top cursor / offscreen badges
+        let cardY = baseBadgeY;
+        for (const pb of placedBadges) {
+          if (pb.x1 < cardX + cardW + 4 && pb.x2 + 4 > cardX && pb.y < cardY + cardH && pb.y + 18 > cardY) {
+            cardY = Math.min(fftMaxY - cardH - 6, pb.y + 22);
+          }
+        }
 
-      ctx.fillStyle = 'rgba(9, 13, 22, 0.84)';
-      ctx.fillRect(cardX, cardY, cardW, cardH);
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.4)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(cardX, cardY, cardW, cardH);
+        ctx.fillStyle = 'rgba(9, 13, 22, 0.56)';
+        ctx.fillRect(cardX, cardY, cardW, cardH);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cardX, cardY, cardW, cardH);
 
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      for (let li = 0; li < lines.length; li++) {
-        ctx.fillStyle = lines[li].color;
-        ctx.fillText(lines[li].text, cardX + 8, cardY + 6 + li * 15);
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+        ctx.shadowBlur = 2;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        for (let li = 0; li < lines.length; li++) {
+          ctx.fillStyle = lines[li].color;
+          ctx.fillText(lines[li].text, cardX + 8, cardY + 6 + li * 15);
+        }
+        ctx.restore();
       }
     }
 
