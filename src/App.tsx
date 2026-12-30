@@ -164,12 +164,21 @@ export default function App() {
   const [tuningMode, setTuningMode] = useState<TuningMode>('normal');
   const [gridStepHz, setGridStepHz] = useState<number>(() => loadLSRaw('sdrpp_grid_step', 25_000));
   const [autoGridDir, setAutoGridDir] = useState<-1 | 0 | 1>(0);
+  const [autoGridMode, setAutoGridMode] = useState<'seek' | 'continuous'>('seek');
+  const [holdingAutoDir, setHoldingAutoDir] = useState<-1 | 0 | 1>(0);
   const [autoGridSpeedKhz, setAutoGridSpeedKhz] = useState<number>(() =>
     loadLSRaw('sdrpp_auto_grid_speed_khz', 15)
   );
   const [editingAutoSpeed, setEditingAutoSpeed] = useState(false);
   const [autoSpeedDraft, setAutoSpeedDraft] = useState('');
   const autoGridFracRef = useRef(0);
+  const seekArmedRef = useRef<boolean | null>(null);
+  const seekHitStreakRef = useRef(0);
+  const autoHoldRef = useRef<{
+    dir: -1 | 0 | 1;
+    timerId: number | null;
+    longFired: boolean;
+  }>({ dir: 0, timerId: null, longFired: false });
   const [volume, setVolume] = useState(0.7);
   const [muted, setMuted] = useState(true); // start muted until user unmutes (browser autoplay policy)
   const [snrDb, setSnrDb] = useState(0);
@@ -1412,10 +1421,94 @@ export default function App() {
     [stepCenterGrid, stopGridPanHold]
   );
 
-  // Smooth continuous auto-slide loop for frequency grid
+  const rawFFTRef = useRef(rawFFT);
+  rawFFTRef.current = rawFFT;
+  const autoGridDirRef = useRef(autoGridDir);
+  autoGridDirRef.current = autoGridDir;
+  const peakLevelDbRef = useRef(display.peakLevelDb ?? -50);
+  peakLevelDbRef.current = display.peakLevelDb ?? -50;
+  const viewOffsetLiveRef = useRef(viewOffset);
+  viewOffsetLiveRef.current = viewOffset;
+
+  const cancelAutoBtnHold = useCallback(() => {
+    const h = autoHoldRef.current;
+    if (h.timerId !== null) {
+      window.clearTimeout(h.timerId);
+      h.timerId = null;
+    }
+    h.dir = 0;
+    h.longFired = false;
+    setHoldingAutoDir(0);
+  }, []);
+
+  const startAutoBtnHold = useCallback(
+    (dir: -1 | 1) => {
+      cancelAutoBtnHold();
+      autoHoldRef.current = { dir, timerId: null, longFired: false };
+      setHoldingAutoDir(dir);
+      autoHoldRef.current.timerId = window.setTimeout(() => {
+        const h = autoHoldRef.current;
+        if (h.dir !== dir) return;
+        h.longFired = true;
+        h.timerId = null;
+        setHoldingAutoDir(0);
+        seekArmedRef.current = null;
+        seekHitStreakRef.current = 0;
+        setAutoGridMode('continuous');
+        setAutoGridDir(dir);
+      }, 3000);
+    },
+    [cancelAutoBtnHold]
+  );
+
+  const finishAutoBtnHold = useCallback(
+    (dir: -1 | 1) => {
+      const h = autoHoldRef.current;
+      if (h.dir !== dir) return;
+      if (h.timerId !== null) {
+        window.clearTimeout(h.timerId);
+        h.timerId = null;
+      }
+      const wasLong = h.longFired;
+      h.dir = 0;
+      h.longFired = false;
+      setHoldingAutoDir(0);
+      if (wasLong) return;
+
+      if (autoGridDirRef.current === dir) {
+        setAutoGridDir(0);
+      } else {
+        seekArmedRef.current = null;
+        seekHitStreakRef.current = 0;
+        setAutoGridMode('seek');
+        setAutoGridDir(dir);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    const onWinUp = () => {
+      const h = autoHoldRef.current;
+      if (h.dir !== 0) finishAutoBtnHold(h.dir);
+    };
+    window.addEventListener('pointerup', onWinUp);
+    window.addEventListener('pointercancel', cancelAutoBtnHold);
+    window.addEventListener('blur', cancelAutoBtnHold);
+    return () => {
+      cancelAutoBtnHold();
+      window.removeEventListener('pointerup', onWinUp);
+      window.removeEventListener('pointercancel', cancelAutoBtnHold);
+      window.removeEventListener('blur', cancelAutoBtnHold);
+    };
+  }, [cancelAutoBtnHold, finishAutoBtnHold]);
+
+  // Smooth continuous / seek-to-peak auto-slide loop for frequency grid
   useEffect(() => {
     if (autoGridDir === 0) {
       autoGridFracRef.current = 0;
+      seekArmedRef.current = null;
+      seekHitStreakRef.current = 0;
       return;
     }
 
@@ -1424,12 +1517,60 @@ export default function App() {
     let lastEmitTs = lastTs;
     const minEmitMs = usbConnected || tcpConnected ? 50 : 22;
 
+    const readCenterPeakDb = (): number => {
+      const buf = rawFFTRef.current;
+      const n = buf.length;
+      if (n < 16) return -160;
+      const normCenter = isBasebandAudio
+        ? 0.5 + viewOffsetLiveRef.current / Math.max(1, effectiveSampleRate)
+        : 0.5;
+      const centerIdx = Math.max(0, Math.min(n - 1, Math.round(normCenter * (n - 1))));
+      const halfW = Math.max(4, Math.floor(n * 0.02));
+      const dcIdx = n >> 1;
+      const dcSkip = !isBasebandAudio ? Math.min(2, Math.floor(halfW / 3)) : 0;
+      let maxDb = -160;
+      const lo = Math.max(0, centerIdx - halfW);
+      const hi = Math.min(n - 1, centerIdx + halfW);
+      for (let i = lo; i <= hi; i++) {
+        if (dcSkip > 0 && Math.abs(i - dcIdx) <= dcSkip) continue;
+        const v = buf[i];
+        if (Number.isFinite(v) && v > maxDb) maxDb = v;
+      }
+      return maxDb;
+    };
+
     const tick = (now: number) => {
       const elapsedEmit = now - lastEmitTs;
       if (elapsedEmit >= minEmitMs) {
         const dt = Math.min(0.12, (now - lastTs) / 1000);
         lastTs = now;
         lastEmitTs = now;
+
+        if (autoGridMode === 'seek') {
+          const thresh = peakLevelDbRef.current;
+          const centerDb = readCenterPeakDb();
+          if (seekArmedRef.current === null) {
+            // If starting directly on an existing peak, leave it first before stopping on the next one
+            seekArmedRef.current = centerDb < thresh;
+            seekHitStreakRef.current = 0;
+          } else if (!seekArmedRef.current) {
+            if (centerDb < thresh - 3) {
+              seekArmedRef.current = true;
+              seekHitStreakRef.current = 0;
+            }
+          } else if (centerDb >= thresh) {
+            seekHitStreakRef.current += 1;
+            if (seekHitStreakRef.current >= 2) {
+              seekArmedRef.current = null;
+              seekHitStreakRef.current = 0;
+              setAutoGridDir(0);
+              return;
+            }
+          } else {
+            seekHitStreakRef.current = 0;
+          }
+        }
+
         const speedHz = Math.max(0.05, autoGridSpeedKhz) * 1000;
         const deltaHz = autoGridDir * speedHz * dt;
 
@@ -1469,6 +1610,7 @@ export default function App() {
     return () => window.cancelAnimationFrame(rafId);
   }, [
     autoGridDir,
+    autoGridMode,
     autoGridSpeedKhz,
     effectiveSampleRate,
     isBasebandAudio,
@@ -2187,23 +2329,46 @@ export default function App() {
             </button>
           </div>
 
-          {/* Continuous Smooth Auto-Slide Grid Controls */}
+          {/* Continuous / Seek-to-Peak Auto-Slide Grid Controls */}
           <div
             className="h-[30px] shrink-0 flex items-center rounded border border-[var(--sdr-border)] overflow-hidden bg-black/25"
-            title="Плавный автосдвиг сетки: нажмите ◄◄ или ►►, чтобы график сам плавно ехал с заданной скоростью (повторное нажатие — стоп)"
+            title={`Автосдвиг сетки: короткое нажатие — до следующего пика (по линии «Порог ${(display.peakLevelDb ?? -50).toFixed(0)} dB»); удержание >3 сек — без остановки; повторное нажатие — стоп`}
           >
             <button
               type="button"
-              onClick={() => setAutoGridDir((d) => (d === -1 ? 0 : -1))}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                startAutoBtnHold(-1);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  if (autoGridDirRef.current === -1) {
+                    setAutoGridDir(0);
+                  } else {
+                    seekArmedRef.current = null;
+                    seekHitStreakRef.current = 0;
+                    setAutoGridMode('seek');
+                    setAutoGridDir(-1);
+                  }
+                }
+              }}
               title={
                 autoGridDir === -1
-                  ? 'Остановить плавный автосдвиг'
-                  : `Запустить плавный автосдвиг влево по частоте (−${autoGridSpeedKhz} кГц/с; график плавно едет вправо)`
+                  ? autoGridMode === 'seek'
+                    ? 'Поиск пика влево (повторное нажатие — стоп)'
+                    : 'Плавный автосдвиг влево без остановки (нажмите для стопа)'
+                  : `Короткое нажатие — до следующего пика влево (−${autoGridSpeedKhz} кГц/с); удержание >3 сек — без остановки`
               }
-              className={`h-full w-7 shrink-0 flex items-center justify-center border-r border-[var(--sdr-border)] transition-colors select-none ${
+              className={`h-full w-7 shrink-0 flex items-center justify-center border-r border-[var(--sdr-border)] transition-colors touch-none select-none ${
                 autoGridDir === -1
-                  ? 'bg-sky-600 text-white'
-                  : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)]'
+                  ? autoGridMode === 'seek'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-sky-600 text-white'
+                  : holdingAutoDir === -1
+                    ? 'bg-sky-500/30 ring-1 ring-inset ring-sky-400 text-[var(--sdr-text)]'
+                    : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)]'
               }`}
             >
               <ChevronsLeft className="w-4 h-4" />
@@ -2267,16 +2432,39 @@ export default function App() {
             )}
             <button
               type="button"
-              onClick={() => setAutoGridDir((d) => (d === 1 ? 0 : 1))}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                startAutoBtnHold(1);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  if (autoGridDirRef.current === 1) {
+                    setAutoGridDir(0);
+                  } else {
+                    seekArmedRef.current = null;
+                    seekHitStreakRef.current = 0;
+                    setAutoGridMode('seek');
+                    setAutoGridDir(1);
+                  }
+                }
+              }}
               title={
                 autoGridDir === 1
-                  ? 'Остановить плавный автосдвиг'
-                  : `Запустить плавный автосдвиг вправо по частоте (+${autoGridSpeedKhz} кГц/с; график плавно едет влево)`
+                  ? autoGridMode === 'seek'
+                    ? 'Поиск пика вправо (повторное нажатие — стоп)'
+                    : 'Плавный автосдвиг вправо без остановки (нажмите для стопа)'
+                  : `Короткое нажатие — до следующего пика вправо (+${autoGridSpeedKhz} кГц/с); удержание >3 сек — без остановки`
               }
-              className={`h-full w-7 shrink-0 flex items-center justify-center border-l border-[var(--sdr-border)] transition-colors select-none ${
+              className={`h-full w-7 shrink-0 flex items-center justify-center border-l border-[var(--sdr-border)] transition-colors touch-none select-none ${
                 autoGridDir === 1
-                  ? 'bg-sky-600 text-white'
-                  : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)]'
+                  ? autoGridMode === 'seek'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-sky-600 text-white'
+                  : holdingAutoDir === 1
+                    ? 'bg-sky-500/30 ring-1 ring-inset ring-sky-400 text-[var(--sdr-text)]'
+                    : 'bg-[var(--sdr-button)] hover:bg-[var(--sdr-button-hover)]'
               }`}
             >
               <ChevronsRight className="w-4 h-4" />

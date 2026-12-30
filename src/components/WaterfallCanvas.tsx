@@ -252,6 +252,13 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       }
   >(null);
 
+  // Two-finger pinch-to-zoom state (strictly adjusts viewBandwidth + viewOffset, never centerFreq)
+  const pinchRef = useRef<null | {
+    startDist: number;
+    startViewBw: number;
+    anchorFreq: number;
+  }>(null);
+
   // Measure container
   useEffect(() => {
     const el = containerRef.current;
@@ -1743,6 +1750,26 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
   const applyDragRef = useRef(applyDragAtClientPos);
   applyDragRef.current = applyDragAtClientPos;
 
+  const applyPinchAtTouches = (t1: Touch, t2: Touch) => {
+    const pinch = pinchRef.current;
+    if (!pinch || dataWidth <= 0) return;
+    const p1 = getCanvasCoords(t1.clientX, t1.clientY);
+    const p2 = getCanvasCoords(t2.clientX, t2.clientY);
+    const dist = Math.max(12, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+    const ratio = pinch.startDist / dist;
+    const nextBw = Math.max(1000, Math.min(sampleRate, pinch.startViewBw * ratio));
+    const midX = (p1.x + p2.x) / 2;
+    const relX = Math.max(0, Math.min(1, (midX - AXIS_LEFT) / dataWidth));
+    const desiredOff = pinch.anchorFreq - centerFreq + (0.5 - relX) * nextBw;
+    const halfMax = Math.max(0, (sampleRate - nextBw) / 2);
+    const clampedOff = Math.max(-halfMax, Math.min(halfMax, desiredOff));
+    onUpdateZoom(nextBw);
+    onSetViewOffset(clampedOff);
+  };
+
+  const applyPinchRef = useRef(applyPinchAtTouches);
+  applyPinchRef.current = applyPinchAtTouches;
+
   useEffect(() => {
     const onWinMove = (ev: MouseEvent) => {
       if (!dragRef.current) return;
@@ -1752,6 +1779,12 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       applyDragRef.current(ev.clientX, ev.clientY);
     };
     const onWinTouchMove = (ev: TouchEvent) => {
+      if (ev.touches.length === 2 && pinchRef.current) {
+        lastTouchMsRef.current = performance.now();
+        ev.preventDefault();
+        applyPinchRef.current(ev.touches[0], ev.touches[1]);
+        return;
+      }
       if (!dragRef.current || ev.touches.length !== 1) return;
       lastTouchMsRef.current = performance.now();
       ev.preventDefault();
@@ -1763,9 +1796,14 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
       }
       dragRef.current = null;
     };
-    const onWinTouchEnd = () => {
+    const onWinTouchEnd = (ev: TouchEvent) => {
       lastTouchMsRef.current = performance.now();
-      onWinUp();
+      if (ev.touches.length < 2) {
+        pinchRef.current = null;
+      }
+      if (ev.touches.length === 0) {
+        onWinUp();
+      }
     };
     window.addEventListener('mousemove', onWinMove);
     window.addEventListener('mouseup', onWinUp);
@@ -1897,6 +1935,17 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
 
     if (x < fftMinX) return;
 
+    // Green zone: waterfall area strictly pans the zoomed view (viewOffset) without moving centerFreq.
+    // On touch, dragging inside the waterfall never retunes VFO or local oscillator; with mouse,
+    // panning takes over whenever zoomed in (or right-click / Shift).
+    const inWaterfall = display.showWaterfall && y > splitterBottom;
+    if (inWaterfall && (isTouch || viewBandwidth < sampleRate || button === 2 || shiftKey)) {
+      if (viewBandwidth < sampleRate) {
+        dragRef.current = { type: 'panView', startX: x, startY: y, initVal: viewOffset };
+      }
+      return;
+    }
+
     if (!radioEnabled) {
       if (button === 2 || shiftKey || viewBandwidth < sampleRate) {
         dragRef.current = { type: 'panView', startX: x, startY: y, initVal: viewOffset };
@@ -1933,7 +1982,25 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
 
   const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
     lastTouchMsRef.current = performance.now();
+    if (e.touches.length === 2) {
+      if (dragRef.current?.type === 'peakThresh') {
+        setDraggingPeakThresh(false);
+      }
+      dragRef.current = null;
+      const p1 = getCanvasCoords(e.touches[0].clientX, e.touches[0].clientY);
+      const p2 = getCanvasCoords(e.touches[1].clientX, e.touches[1].clientY);
+      const startDist = Math.max(12, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+      const midX = (p1.x + p2.x) / 2;
+      const relX = dataWidth > 0 ? Math.max(0, Math.min(1, (midX - AXIS_LEFT) / dataWidth)) : 0.5;
+      pinchRef.current = {
+        startDist,
+        startViewBw: viewBandwidth,
+        anchorFreq: lowerFreq + relX * viewBandwidth,
+      };
+      return;
+    }
     if (e.touches.length !== 1) {
+      pinchRef.current = null;
       if (dragRef.current?.type === 'peakThresh') {
         setDraggingPeakThresh(false);
       }
@@ -2008,7 +2075,7 @@ export const WaterfallCanvas: React.FC<WaterfallCanvasProps> = ({
         nextStyle = 'ew-resize';
       } else if (display.showWaterfall && y > fftMaxY + AXIS_BOTTOM && y <= wfTop + 6 && x >= fftMinX) {
         nextStyle = 'ns-resize';
-      } else if (!radioEnabled && viewBandwidth < sampleRate && x >= fftMinX) {
+      } else if (viewBandwidth < sampleRate && x >= fftMinX && (!radioEnabled || (display.showWaterfall && y > wfTop + 6))) {
         nextStyle = 'ew-resize';
       }
     }
